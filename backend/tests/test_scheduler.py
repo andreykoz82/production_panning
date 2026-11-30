@@ -140,3 +140,22 @@ def test_nfp_reserved_in_quarantine_covers_its_stage(monkeypatch):
     svc._nfp_warnings(None, 1, [sbor, mint_started, mint, mint_big], START.date(), started={"2"})
     assert sbor.warnings == [] and mint_started.warnings == [] and mint.warnings == []
     assert mint_big.warnings and "хватит на 0 шт" in mint_big.warnings[0]
+
+
+def test_pinned_cross_group_lines_are_not_swapped():
+    a = Task("1836", "A", 1000, "Линия ИМА С 50", line_code="Consumasz", line_locked=True)
+    b = Task("1820", "B", 1000, "Линия Консумаш", line_code="IMA C51", line_locked=True, in_progress=True)
+    schedule([a, b], {}, START)
+    assert a.line_code == "Consumasz" and b.line_code == "IMA C51"
+    assert all(x.line_locked and x.end and any("назначение сохранено" in w for w in x.warnings) for x in (a, b))
+    schedule([a, b], {}, START)
+    assert a.line_code == "Consumasz" and b.line_code == "IMA C51"
+
+
+def test_1c_assignment_ignores_catalog_group():
+    from app.models import ScheduleTask
+    from app.services.schedule import _apply_1c
+
+    task = ScheduleTask(number="1836", item="A", line_group="Линия ИМА С 50", line_1c="Консумаш 1")
+    _apply_1c(task)
+    assert (task.line_code, task.line_locked, task.line_source) == ("Consumasz", True, "1c")
