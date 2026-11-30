@@ -372,7 +372,9 @@ export default function GanttPage() {
                   <Table.Th>Статус 1С</Table.Th>
                   <Table.Th ta="right">Осталось</Table.Th>
                   <Table.Th>Запас ГП до</Table.Th>
-                  <Table.Th>Линия</Table.Th>
+                  <Table.Th>Линия в 1С</Table.Th>
+                  <Table.Th>Линия по графику</Table.Th>
+                  <Table.Th>Назначение линии</Table.Th>
                   <Table.Th>Начало</Table.Th>
                   <Table.Th>Окончание</Table.Th>
                   <Table.Th>ГП к продаже</Table.Th>
@@ -448,6 +450,8 @@ function OrderRow({
         )}
       </Table.Td>
       <Table.Td style={{ whiteSpace: 'nowrap' }}>{fmtMonth(t.stockout_month)}</Table.Td>
+      <Table.Td>{t.line_1c ?? '—'}</Table.Td>
+      <Table.Td>{data.lines.find((l) => l.code === t.line_code)?.title ?? t.line_code ?? '—'}</Table.Td>
       <Table.Td>
         <Select
           size="xs"
@@ -459,7 +463,7 @@ function OrderRow({
             { value: 'onec', label: `Как в 1С${line1c ? ` (${line1c})` : ' — нет линии'}` },
             { value: 'auto', label: 'По загрузке' },
             ...data.lines
-              .filter((l) => l.group === t.line_group)
+              .filter((l) => l.group === t.line_group || l.code === t.line_code || l.code === t.line_1c_code)
               .map((l) => ({ value: l.code, label: l.title ?? l.code })),
           ]}
           onChange={(v) => {
@@ -480,9 +484,6 @@ function OrderRow({
             )
           }}
         />
-        <Text size="xs" c="dimmed" mt={2}>
-          в 1С: {t.line_1c ?? '—'}
-        </Text>
       </Table.Td>
       <Table.Td style={{ whiteSpace: 'nowrap' }}>{fmt(t.start)}</Table.Td>
       <Table.Td style={{ whiteSpace: 'nowrap' }}>{fmt(t.end)}</Table.Td>
