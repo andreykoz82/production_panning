@@ -275,7 +275,8 @@ def test_gp_movement_reconciliation_in_stage2_and_shelf_life(client, data_dir, m
     monkeypatch.setattr(imports, "import_folder", lambda folder: import_folder(folder, today=today))
     client.post("/api/imports/from-folder").raise_for_status()
     sold = 'Фп Детский травяной чай "ФармаЦветик® для иммунитета" 20х1,5 г'
-    partial = "Фп Ольха соплодия 20х1,5г"
+    sampled = "Фп Ольха соплодия 20х1,5г"
+    partial = "Эрва шерстистая трава 30г"
 
     with next(app.dependency_overrides[get_session]()) as session:
         session.add(models.ScheduleTask(number="КЛ00-1755.1.1", item=sold, qty=615))
@@ -285,7 +286,8 @@ def test_gp_movement_reconciliation_in_stage2_and_shelf_life(client, data_dir, m
     run.raise_for_status()
     lines = {row["item"]: row for row in run.json()["lines"]}
     assert lines[sold]["gp_in_transit"] == 0
-    assert lines[partial]["gp_in_transit"] == 135
+    assert lines[sampled]["gp_in_transit"] == 0
+    assert lines[partial]["gp_in_transit"] == 700
 
     def lots(item):
         response = client.get(
@@ -295,7 +297,8 @@ def test_gp_movement_reconciliation_in_stage2_and_shelf_life(client, data_dir, m
         return response.json()["detail"]["lots"]
 
     assert not any(lot["source"] == "заказ" for lot in lots(sold))
-    assert any(lot["series"] == "1241126 · не оприходовано" and lot["qty"] == 135 for lot in lots(partial))
+    assert not any(lot["series"] == "1241126 · не оприходовано" for lot in lots(sampled))
+    assert any(lot["series"] == "501126 · не оприходовано" and lot["qty"] == 700 for lot in lots(partial))
 
 
 def test_import_skips_excel_lock_file(client, data_dir, tmp_path, monkeypatch):

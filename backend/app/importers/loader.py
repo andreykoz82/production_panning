@@ -19,6 +19,9 @@ from app.importers.specs import effective_specs, is_nfp_component, parse_specs, 
 from app.importers.stock import parse_stock
 from app.reference.lines import GP_RELEASES_LOOKBACK_DAYS
 
+# Верхняя граница отбора лабораторных и архивных проб по сверенной выгрузке 1С.
+GP_SAMPLE_ALLOWANCE = 135
+
 # Как узнаём файл по имени (без учёта регистра)
 FILE_PATTERNS = {
     "items": "actual_items",
@@ -347,6 +350,9 @@ def _releases(
         allocated[key] += received
         remaining = r.qty - received
         out.at[r.Index, "received"] = remaining <= 0
+        # Если серия хотя бы частично поступила, небольшая разница — отбор проб.
+        if received > 0 and 0 < remaining <= GP_SAMPLE_ALLOWANCE:
+            continue
         if remaining > 0:
             if expense and expense >= r.production_date and not has_stock and lot_qty[key] <= 0:
                 out.at[r.Index, "unconfirmed_after_expense"] = remaining

@@ -345,9 +345,10 @@ def test_finished_stages_are_not_orders_and_track_releases(data_dir):
     release = imported.releases.set_index("number").loc["КЛ00-1755.1.1"]
     assert release["series"] == "741126"
     assert release["qty"] == 615
-    assert release["unconfirmed_after_expense"] == 35
+    assert release["unconfirmed_after_expense"] == 0
     assert not release["in_transit"]
-    assert any("741126" in issue.message and "35 шт." in issue.message for issue in imported.issues)
+    assert not any("741126" in issue.message for issue in imported.issues)
+    assert imported.summary["gp_in_transit_qty"] == 700
 
 
 def test_releases_in_transit_rules():
@@ -368,7 +369,7 @@ def test_releases_in_transit_rules():
             "gp_name": [mint, mint, chaga, chaga, mint, mint, mint],
             "gp_series": ["11", "11", "11", None, "22", "33", "44"],
             "gp_expiry": [None] * 7,
-            "qty_done": [1000.0, 400.0, 500.0, 300.0, 0.0, 100.0, 200.0],
+            "qty_done": [1000.0, 400.0, 100.0, 300.0, 0.0, 100.0, 200.0],
             "qty_plan": [1200.0] * 7,
             "production_date": [
                 date(2026, 11, 10),
@@ -398,7 +399,7 @@ def test_releases_in_transit_rules():
     movements.attrs.update(start=date(2026, 11, 1), end=today)
     lots = pd.DataFrame(columns=LOT_COLUMNS)
     releases = _releases(finished, lots, catalog, today, movements).set_index("number")
-    assert releases.loc[["A", "B", "C"], "qty"].to_list() == [200, 400, 500]
+    assert releases.loc[["A", "B", "C"], "qty"].to_list() == [200, 400, 100]
     assert releases.loc[["A", "B", "C"], "in_transit"].all()
     assert not releases.loc[["D", "E", "F"], "in_transit"].any()
     assert releases.loc["E", "qty"] == 0
