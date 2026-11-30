@@ -216,7 +216,7 @@ def test_line_from_1c_by_default(client, data_dir):
     tasks = client.get("/api/schedule").json()["tasks"]
     for t in tasks:  # каждый заказ — на линии из 1С
         code = line_from_1c(t["line_1c"])
-        if code and LINE_BY_CODE[code].group == t["line_group"]:
+        if code and LINE_BY_CODE[code].stage == 2:
             assert (t["line_code"], t["line_locked"], t["line_source"]) == (code, True, "1c"), t["number"]
 
     t = next(t for t in tasks if t["status"] != "Начат" and t["line_group"] == "Линия ББЛ")
