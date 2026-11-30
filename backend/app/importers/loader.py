@@ -1,13 +1,15 @@
 """Загрузка всех выгрузок 1С из папки и сверка между ними."""
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 
-from app.importers.common import ReportFormatError
+from app.importers.common import ReportFormatError, norm_name
 from app.importers.gp_lots import LOT_COLUMNS, parse_gp_lots
+from app.importers.gp_movements import parse_gp_movements
 from app.importers.items import parse_items
 from app.importers.matching import match_items_to_specs, match_to_catalog
 from app.importers.orders import ORDER_COLUMNS, is_finished, link_stage1_orders, parse_orders
@@ -15,11 +17,12 @@ from app.importers.quality import Issue, check_quality
 from app.importers.sales_plan import parse_sales_plan
 from app.importers.specs import effective_specs, is_nfp_component, parse_specs, spec_products
 from app.importers.stock import parse_stock
-from app.reference.lines import GP_IN_TRANSIT_DAYS, GP_RELEASES_LOOKBACK_DAYS
+from app.reference.lines import GP_RELEASES_LOOKBACK_DAYS
 
 # Как узнаём файл по имени (без учёта регистра)
 FILE_PATTERNS = {
     "items": "actual_items",
+    "gp_movements": "приход-расход гп",
     # «Остатки ГП со сроками годности» — отдельный отчёт по сериям, его проверяем раньше
     "gp_lots": "сроками годности",
     "stock": "остатки",
@@ -38,6 +41,7 @@ class SourceFiles:
     sales_plan: list[Path]
     orders: Path | None = None
     gp_lots: Path | None = None
+    gp_movements: Path | None = None
 
     @classmethod
     def from_folder(cls, folder: Path | str) -> "SourceFiles":
@@ -64,6 +68,7 @@ class SourceFiles:
             sales_plan=found["sales_plan"],
             orders=found["orders"][0] if found["orders"] else None,
             gp_lots=found["gp_lots"][0] if found["gp_lots"] else None,
+            gp_movements=found["gp_movements"][0] if found["gp_movements"] else None,
         )
 
 
@@ -76,8 +81,9 @@ RELEASE_COLUMNS = [
     "qty",
     "production_date",
     "line_code",
-    "received",  # True/False; None — нет отчёта по сериям или серии в этапе, проверить нельзя
-    "in_transit",  # выпущено, но не оприходовано: учитываем как запас «в пути на склад»
+    "received",  # True — весь факт подтверждён; None — недостаточно данных для сверки
+    "in_transit",
+    "unconfirmed_after_expense",
 ]
 
 
@@ -90,7 +96,7 @@ class ImportResult:
     sales_plan: pd.DataFrame
     orders: pd.DataFrame
     gp_lots: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=[*LOT_COLUMNS, "item"]))
-    # выпуск 2 ступени за последние недели: поступил ли на склад ГП (серия есть в остатках по сериям)
+    # Фактический выпуск 2 ступени и результат сверки со складскими движениями.
     releases: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=RELEASE_COLUMNS))
     issues: list[Issue] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
@@ -147,6 +153,7 @@ def _read(parser, path, *args):
 
 
 def import_sources(files: SourceFiles, today: date | None = None) -> ImportResult:
+    today = today or date.today()
     items = _read(parse_items, files.items)
     stock = _read(parse_stock, files.stock)
     specs = _read(parse_specs, files.specs)
@@ -154,6 +161,8 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     plan = _read(parse_sales_plan, files.sales_plan)
     orders = _read(parse_orders, files.orders) if files.orders else pd.DataFrame(columns=ORDER_COLUMNS)
     gp_lots = _read(parse_gp_lots, files.gp_lots) if files.gp_lots else pd.DataFrame(columns=LOT_COLUMNS)
+
+    movements = _read(parse_gp_movements, files.gp_movements) if files.gp_movements else None
 
     # ГП ↔ спецификация
     matches = match_items_to_specs(items, specs_eff).set_index("item")
@@ -197,7 +206,7 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
 
     # Завершённые этапы — не заказы; по 2 ступени из них — выпуск, который мог не дойти до склада ГП
     finished = orders["status"].map(is_finished)
-    releases = _releases(orders[finished & (orders["stage"] == 2)], gp_lots, catalog, today or date.today())
+    releases = _releases(orders[finished & (orders["stage"] == 2)], gp_lots, catalog, today, movements)
     orders = orders[~finished].reset_index(drop=True)
 
     result = ImportResult(
@@ -216,41 +225,67 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
             "sales_plan": ", ".join(p.name for p in files.sales_plan),
             "orders": files.orders.name if files.orders else "",
             "gp_lots": files.gp_lots.name if files.gp_lots else "",
+            "gp_movements": files.gp_movements.name if files.gp_movements else "",
         },
     )
-    result.issues = check_quality(result, today=today or date.today())
+    result.issues = check_quality(result, today=today)
+    if files.orders and (
+        movements is None
+        or movements.attrs["end"] != today
+        or (today - movements.attrs["start"]).days < GP_RELEASES_LOOKBACK_DAYS
+    ):
+        result.issues.append(
+            Issue(
+                "warning",
+                "gp_movements",
+                None,
+                "Для расчёта неоприходованного выпуска загрузите «Приход-расход ГП» "
+                "за последние 30 дней или больше, с окончанием периода на дату загрузки.",
+            )
+        )
+    for r in releases[releases["unconfirmed_after_expense"] > 0].itertuples(index=False):
+        result.issues.append(
+            Issue(
+                "warning",
+                "gp_movements",
+                r.item or r.name,
+                f"Этап {r.number}, серия {r.series}: после расхода складской остаток равен нулю. "
+                f"Разница между фактом выпуска и подтверждённым приходом "
+                f"({r.unconfirmed_after_expense:g} шт.) требует сверки и исключена из виртуального запаса.",
+            )
+        )
     for r in releases[releases["in_transit"]].itertuples(index=False):
         result.issues.append(
             Issue(
                 "info",
                 "orders",
                 r.item or r.name,
-                f"Этап {r.number} завершён {r.production_date:%d.%m.%Y}, серия {r.series} ({r.qty:,.0f} шт) "
-                "ещё не поступила на склад ГП — в расчётах учтена как «не оприходовано»".replace(",", " "),
+                f"Этап {r.number}, серия {r.series}: "
+                f"в расчётах учтено {r.qty:g} шт. неоприходованного выпуска.",
             )
         )
     return result
 
 
-def _releases(finished: pd.DataFrame, gp_lots: pd.DataFrame, catalog: pd.Series, today: date) -> pd.DataFrame:
-    """Выпуск 2 ступени за последние недели и поступил ли он на склад ГП.
-
-    Поступил — серия этапа («Серия ГП») есть в отчёте «Остатки ГП со сроками годности».
-    Нет серии в остатках и выпуск свежий (не старше GP_IN_TRANSIT_DAYS) — продукция выпущена,
-    но не оприходована: в расчётах она считается запасом ГП «в пути на склад».
-    """
+def _releases(
+    finished: pd.DataFrame,
+    gp_lots: pd.DataFrame,
+    catalog: pd.Series,
+    today: date,
+    movements: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Сверка факта выпуска с движениями по номенклатуре и серии."""
     if not len(finished):
         return pd.DataFrame(columns=RELEASE_COLUMNS)
     day = finished["production_date"].where(
         finished["production_date"].notna(),
         finished["started_at"].map(lambda t: t.date() if pd.notna(t) else None),
     )
-    recent = finished[day.map(lambda d: d is not None and (today - d).days <= GP_RELEASES_LOOKBACK_DAYS)]
+    recent = finished[day.map(lambda d: d is not None and 0 <= (today - d).days <= GP_RELEASES_LOOKBACK_DAYS)]
     if not len(recent):
         return pd.DataFrame(columns=RELEASE_COLUMNS)
     day = day[recent.index]
     by_gp_name = match_to_catalog(recent["gp_name"].fillna(""), catalog)
-    lot_series = set(gp_lots["series"].dropna().astype(str)) if len(gp_lots) else None
     out = pd.DataFrame(
         {
             "number": recent["number"],
@@ -258,18 +293,67 @@ def _releases(finished: pd.DataFrame, gp_lots: pd.DataFrame, catalog: pd.Series,
             "item": by_gp_name.fillna(recent["item"]),
             "series": recent["gp_series"],
             "expiry": recent["gp_expiry"],
-            "qty": recent["qty_done"].where(recent["qty_done"] > 0, recent["qty_plan"]),
+            "qty": recent["qty_done"].fillna(0).clip(lower=0),
             "production_date": day,
             "line_code": recent["line_code"],
         }
     )
-    out["received"] = [
-        None if lot_series is None or pd.isna(s) or not s else s in lot_series for s in out["series"]
-    ]
-    out["in_transit"] = [
-        r is False and (today - d).days <= GP_IN_TRANSIT_DAYS and q > 0
-        for r, d, q in zip(out["received"], out["production_date"], out["qty"], strict=True)
-    ]
+    out["received"] = None
+    out["in_transit"] = False
+    out["unconfirmed_after_expense"] = 0.0
+    if movements is None or movements.attrs["end"] != today:
+        return out.sort_values(["production_date", "number"], ascending=[False, True]).reset_index(drop=True)
+
+    evidence = {}
+    for key, group in movements.groupby(["name_key", "series"], sort=False):
+        balance = group.groupby("warehouse")["opening"].sum().to_dict()
+        handled = sum(balance.values())
+        pending = dict.fromkeys(balance, 0.0)
+        last_expense = None
+        for move in group.dropna(subset=["when"]).sort_values(["when", "incoming"]).itertuples():
+            when = move.when.date()
+            incoming = move.incoming
+            if move.document.startswith("Приходный ордер на товары"):
+                # В выгрузке нет ссылки между расходным и приходным ордерами
+                # перемещения. Учитываем ранее выбывшее с другого склада количество
+                # как возможное перемещение той же номенклатуры и серии.
+                for warehouse, qty in pending.items():
+                    if warehouse != move.warehouse and incoming > 0:
+                        transferred = min(qty, incoming)
+                        pending[warehouse] -= transferred
+                        incoming -= transferred
+            handled += incoming
+            balance[move.warehouse] += move.incoming - move.outgoing
+            if move.outgoing > 0 and move.document.startswith("Расходный ордер на товары"):
+                pending[move.warehouse] += move.outgoing
+                last_expense = when
+        evidence[key] = (handled, any(qty > 0 for qty in balance.values()), last_expense)
+
+    lot_qty = defaultdict(float)
+    for lot in gp_lots.itertuples(index=False):
+        if pd.notna(lot.series) and pd.notna(lot.report_date) and lot.report_date == today:
+            lot_qty[norm_name(lot.name), lot.series] += lot.qty
+
+    allocated = defaultdict(float)
+    for r in out.sort_values(["production_date", "number"]).itertuples():
+        if pd.isna(r.series) or not r.series or pd.isna(r.item) or r.qty <= 0:
+            continue
+        if r.production_date < movements.attrs["start"]:
+            continue
+        key = norm_name(r.name), r.series
+        handled, has_stock, expense = evidence.get(key, (0.0, False, None))
+        confirmed = max(handled, lot_qty[key])
+        received = min(r.qty, max(0.0, confirmed - allocated[key]))
+        allocated[key] += received
+        remaining = r.qty - received
+        out.at[r.Index, "received"] = remaining <= 0
+        if remaining > 0:
+            if expense and expense >= r.production_date and not has_stock and lot_qty[key] <= 0:
+                out.at[r.Index, "unconfirmed_after_expense"] = remaining
+            else:
+                out.at[r.Index, "qty"] = remaining
+                out.at[r.Index, "in_transit"] = True
+
     return out.sort_values(["production_date", "number"], ascending=[False, True]).reset_index(drop=True)
 
 

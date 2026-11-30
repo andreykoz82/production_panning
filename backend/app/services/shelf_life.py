@@ -59,11 +59,21 @@ def shelf_life_analysis(session: Session, p: ShelfLifeParams, item: str | None =
     lots = lots_all[lots_all["item"].isin(items["name"])]
 
     orders = []
-    for t in session.scalars(select(models.ScheduleTask).where(models.ScheduleTask.stage == 2)):
+    # График может ещё содержать этапы, закрытые в последнем импорте.
+    tasks = (
+        select(models.ScheduleTask, models.ProductionOrder.qty)
+        .join(models.ProductionOrder, models.ProductionOrder.number == models.ScheduleTask.number)
+        .where(
+            models.ScheduleTask.stage == 2,
+            models.ProductionOrder.stage == 2,
+            models.ProductionOrder.snapshot_id == snapshot_id,
+        )
+    )
+    for t, qty in session.execute(tasks):
         produced = t.end.date() if t.end else p.calc_date
         available = t.available_from or produced + timedelta(days=GP_CERTIFICATION_DAYS)
         orders.append(
-            {"item": t.item, "number": t.number, "qty": t.qty, "produced": produced, "available": available}
+            {"item": t.item, "number": t.number, "qty": qty, "produced": produced, "available": available}
         )
 
     # выпущено, но ещё не оприходовано на склад ГП: серия уже есть, продаём после сертификации

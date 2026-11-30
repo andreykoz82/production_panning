@@ -329,45 +329,79 @@ def test_orders_alternative_work_center(tmp_path):
     assert orders.loc["КЛ00-1.1.1", "qty"] == 60
 
 
-def test_finished_stages_are_not_orders_and_track_releases(imported):
-    """Завершённые этапы — не открытые заказы; свежий выпуск без серии в остатках ГП — «не оприходовано»."""
+def test_finished_stages_are_not_orders_and_track_releases(data_dir):
+    from app.importers.gp_movements import parse_gp_movements
+    from app.importers.loader import import_folder
+
+    report = parse_gp_movements(data_dir / "Приход-расход ГП.xlsx")
+    assert report.attrs == {"start": date(2026, 10, 1), "end": date(2026, 11, 30)}
+    series = report[report["series"] == "741126"]
+    assert sorted(series.loc[series["incoming"] > 0, "incoming"]) == [580, 580]
+    assert sorted(series.loc[series["outgoing"] > 0, "outgoing"]) == [580, 580]
+
+    imported = import_folder(data_dir, today=date(2026, 11, 30))
     assert not imported.orders["status"].str.startswith("Заверш").any()
-    rel = imported.releases
-    assert len(rel) > 0 and rel["received"].any()
-    transit = rel[rel["in_transit"]]
-    assert (transit["received"] == False).all()  # noqa: E712
-    # серия этапа есть в остатках ГП → поступил
-    lot_series = set(imported.gp_lots["series"].astype(str))
-    assert rel.loc[rel["received"] == True, "series"].isin(lot_series).all()  # noqa: E712
+    assert imported.files["gp_movements"] == "Приход-расход ГП.xlsx"
+    release = imported.releases.set_index("number").loc["КЛ00-1755.1.1"]
+    assert release["series"] == "741126"
+    assert release["qty"] == 615
+    assert release["unconfirmed_after_expense"] == 35
+    assert not release["in_transit"]
+    assert any("741126" in issue.message and "35 шт." in issue.message for issue in imported.issues)
 
 
 def test_releases_in_transit_rules():
+    from datetime import datetime
+
+    from app.importers.common import norm_name
+    from app.importers.gp_lots import LOT_COLUMNS
     from app.importers.loader import _releases
 
-    catalog = pd.Series(["Мята 50г", "Чага 50г"])
+    today = date(2026, 11, 30)
+    mint, chaga = "Мята 50г", "Чага 50г"
+    catalog = pd.Series([mint, chaga])
     finished = pd.DataFrame(
         {
-            "number": ["A", "B", "C", "D"],
-            "name": ["Мята 50г", "Чага 50г", "Мята 50г", "Чага 50г"],
-            "item": ["Мята 50г", "Чага 50г", "Мята 50г", "Чага 50г"],
-            "gp_name": ["Мята 50г", "Чага 50г", "Мята 50г", "Чага 50г"],
-            "gp_series": ["111126", "221126", "331026", None],
-            "gp_expiry": [None] * 4,
-            "qty_done": [1000.0, 500.0, 700.0, 300.0],
-            "qty_plan": [1000.0, 500.0, 700.0, 300.0],
+            "number": ["A", "B", "C", "D", "E", "F", "G"],
+            "name": [mint, mint, chaga, chaga, mint, mint, mint],
+            "item": [mint, mint, chaga, chaga, mint, mint, mint],
+            "gp_name": [mint, mint, chaga, chaga, mint, mint, mint],
+            "gp_series": ["11", "11", "11", None, "22", "33", "44"],
+            "gp_expiry": [None] * 7,
+            "qty_done": [1000.0, 400.0, 500.0, 300.0, 0.0, 100.0, 200.0],
+            "qty_plan": [1200.0] * 7,
             "production_date": [
-                date(2026, 11, 19),
-                date(2026, 11, 18),
-                date(2026, 10, 30),
-                date(2026, 11, 19),
+                date(2026, 11, 10),
+                date(2026, 11, 11),
+                date(2026, 11, 9),
+                today,
+                today,
+                date(2026, 10, 31),
+                date(2026, 12, 1),
             ],
-            "started_at": [pd.NaT] * 4,
-            "line_code": ["BBL-1"] * 4,
+            "started_at": [pd.NaT] * 7,
+            "line_code": ["BBL-1"] * 7,
         }
     )
-    lots = pd.DataFrame({"series": ["221126"]})
-    rel = _releases(finished, lots, catalog, date(2026, 11, 20)).set_index("number")
-    assert rel.loc["A", "in_transit"] and rel.loc["A", "received"] is False  # серии нет в остатках
-    assert rel.loc["B", "received"] is True and not rel.loc["B", "in_transit"]  # поступил
-    assert not rel.loc["C", "in_transit"]  # старше 14 дней — видимо, уже продан
-    assert rel.loc["D", "received"] is None and not rel.loc["D", "in_transit"]  # нет серии — проверить нельзя
+    rows = [
+        # 800 пришло на склад ГП, 500 переехало на опт и часть вернулась.
+        (norm_name(mint), "11", "ГП", datetime(2026, 11, 12), "Приходный ордер на товары", 0, 800, 0),
+        (norm_name(mint), "11", "ГП", datetime(2026, 11, 13), "Расходный ордер на товары", 0, 0, 500),
+        (norm_name(mint), "11", "Опт", datetime(2026, 11, 14), "Приходный ордер на товары", 0, 500, 0),
+        (norm_name(mint), "11", "Опт", datetime(2026, 11, 15), "Расходный ордер на товары", 0, 0, 150),
+        (norm_name(mint), "11", "ГП", datetime(2026, 11, 16), "Приходный ордер на товары", 0, 150, 0),
+    ]
+    movements = pd.DataFrame(
+        rows,
+        columns=["name_key", "series", "warehouse", "when", "document", "opening", "incoming", "outgoing"],
+    )
+    movements.attrs.update(start=date(2026, 11, 1), end=today)
+    lots = pd.DataFrame(columns=LOT_COLUMNS)
+    releases = _releases(finished, lots, catalog, today, movements).set_index("number")
+    assert releases.loc[["A", "B", "C"], "qty"].to_list() == [200, 400, 500]
+    assert releases.loc[["A", "B", "C"], "in_transit"].all()
+    assert not releases.loc[["D", "E", "F"], "in_transit"].any()
+    assert releases.loc["E", "qty"] == 0
+    assert "G" not in releases.index
+    assert not _releases(finished, lots, catalog, today)["in_transit"].any()
+    assert not _releases(finished, lots, catalog, date(2026, 12, 2), movements)["in_transit"].any()

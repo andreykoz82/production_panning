@@ -55,6 +55,7 @@ def test_upload(client, data_dir):
     ]
     snap = client.post("/api/imports/upload", files=files).json()
     assert snap["source"] == "upload"
+    assert snap["files"]["gp_movements"] == "Приход-расход ГП.xlsx"
     assert snap["summary"]["orders_stage2"] > 0
 
 
@@ -262,6 +263,39 @@ def test_shelf_life_analysis(client, data_dir):
     assert any("Стоматофит" in n for n in bottling) and s["items_bottling"] == len(bottling)
     off = client.get("/api/shelf-life", params={"bottling": False}).json()
     assert not any(i["bottling"] for i in off["items"]) and off["summary"]["stock"] < s["stock"]
+
+
+def test_gp_movement_reconciliation_in_stage2_and_shelf_life(client, data_dir, monkeypatch):
+    from datetime import date
+
+    from app.api import imports
+    from app.importers.loader import import_folder
+
+    today = date(2026, 11, 30)
+    monkeypatch.setattr(imports, "import_folder", lambda folder: import_folder(folder, today=today))
+    client.post("/api/imports/from-folder").raise_for_status()
+    sold = 'Фп Детский травяной чай "ФармаЦветик® для иммунитета" 20х1,5 г'
+    partial = "Фп Ольха соплодия 20х1,5г"
+
+    with next(app.dependency_overrides[get_session]()) as session:
+        session.add(models.ScheduleTask(number="КЛ00-1755.1.1", item=sold, qty=615))
+        session.commit()
+
+    run = client.post("/api/planning/stage2", json={"calc_date": today.isoformat(), "horizon_months": 3})
+    run.raise_for_status()
+    lines = {row["item"]: row for row in run.json()["lines"]}
+    assert lines[sold]["gp_in_transit"] == 0
+    assert lines[partial]["gp_in_transit"] == 135
+
+    def lots(item):
+        response = client.get(
+            "/api/shelf-life", params={"item": item, "calc_date": today, "replenish": False}
+        )
+        response.raise_for_status()
+        return response.json()["detail"]["lots"]
+
+    assert not any(lot["source"] == "заказ" for lot in lots(sold))
+    assert any(lot["series"] == "1241126 · не оприходовано" and lot["qty"] == 135 for lot in lots(partial))
 
 
 def test_import_skips_excel_lock_file(client, data_dir, tmp_path, monkeypatch):

@@ -117,7 +117,7 @@ class GpRelease(_SnapshotRow, Base):
     qty: Mapped[float] = mapped_column(Float)
     production_date: Mapped[date | None] = mapped_column(Date)
     line_code: Mapped[str | None] = mapped_column(String(30))
-    received: Mapped[bool | None] = mapped_column(Boolean)  # серия есть в остатках ГП
+    received: Mapped[bool | None] = mapped_column(Boolean)  # весь факт выпуска подтверждён складскими данными
     in_transit: Mapped[bool] = mapped_column(Boolean)  # выпущено, не оприходовано — считаем запасом
 
 
