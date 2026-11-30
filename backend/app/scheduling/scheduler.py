@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
-from app.reference.lines import CHANGEOVER_HOURS, LineSpec, lines_in_group
+from app.reference.lines import CHANGEOVER_HOURS, LINE_BY_CODE, LineSpec, lines_in_group
 from app.scheduling.calendars import LineCalendar
 
 SLOT = timedelta(minutes=15)
@@ -137,16 +137,20 @@ def schedule(
 
     for t in sorted(tasks, key=order):
         lines = lines_in_group(t.group)
+        if t.line_locked:
+            pinned = LINE_BY_CODE.get(t.line_code)
+            if pinned is not None and pinned.stage == 2:
+                lines = [pinned]
+                if pinned.group != t.group:
+                    t.warnings.append("Закреплённая линия не из группы продукта — назначение сохранено")
+            else:
+                t.start = None
+                t.warnings.append("Закреплённая линия неизвестна — автоматическая замена запрещена")
+                continue
         if not lines:
+            t.start = None
             t.warnings.append(f"Неизвестная группа линий «{t.group}»")
             continue
-        if t.line_locked:
-            pinned = [ln for ln in lines if ln.code == t.line_code]
-            if pinned:
-                lines = pinned
-            else:
-                t.line_locked = False
-                t.warnings.append("Закреплённая линия не из группы продукта — линия выбрана автоматически")
         best = None
         for line in lines:
             st = state(line)
