@@ -229,7 +229,7 @@ def sync_orders(session: Session, snapshot_id: int | None = None) -> dict:
     for o in orders:
         item = o.item or o.name
         group = groups.get(item)
-        line_1c = o.line_code if o.line_code and LINE_BY_CODE[o.line_code].group == group else None
+        line_1c = o.line_code if o.line_code in STAGE2_LINES else None
         started = o.status == STARTED
         seen.add(o.number)
         task = existing.get(o.number)
@@ -329,7 +329,9 @@ def replan(session: Session, now: datetime | None = None, horizon_days: int = DE
     start = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
     db_tasks = session.scalars(select(models.ScheduleTask).where(models.ScheduleTask.stage == 2)).all()
     for db in db_tasks:  # задачи, созданные до 19.11.2026: ручная очередь остаётся, остальные — как в 1С
-        if db.line_source is None:
+        if db.status == STARTED or db.line_source == SOURCE_1C:
+            _apply_1c(db)
+        elif db.line_source is None:
             if db.seq is not None:
                 db.line_source = SOURCE_MANUAL
             else:
@@ -385,6 +387,12 @@ def replan(session: Session, now: datetime | None = None, horizon_days: int = DE
         stockout = run_lines.get(t.item, {}).get("stockout_month")
         db.stockout_month = date.fromisoformat(stockout) if stockout else None
         db.available_from = t.end.date() + timedelta(days=GP_CERTIFICATION_DAYS) if t.end else None
+        code_1c = _line_1c(db)
+        if code_1c and db.line_code != code_1c:
+            reason = "ручное назначение" if db.line_source == SOURCE_MANUAL else "подбор по загрузке" if db.line_source == SOURCE_AUTO else "линия не назначена"
+            t.warnings.append(f"Линия отличается от 1С ({LINE_TITLES.get(code_1c, code_1c)}): {reason}")
+        elif db.line_1c and not code_1c:
+            t.warnings.append(f"Линия 1С не распознана для 2 ступени: {db.line_1c}")
         db.warnings = t.warnings
     session.commit()
     return {
@@ -401,13 +409,13 @@ def _editable(task: models.ScheduleTask) -> None:
 
 
 def _line_1c(task: models.ScheduleTask) -> str | None:
-    """Линия из 1С в кодах приложения, если она из группы линий этого ГП."""
+    """Распознанная линия 2 ступени из 1С независимо от группы ГП."""
     code = line_from_1c(task.line_1c)
-    return code if code and LINE_BY_CODE[code].group == task.line_group else None
+    return code if code in STAGE2_LINES else None
 
 
 def _apply_1c(task: models.ScheduleTask, code: str | None = None) -> None:
-    """Линия как в 1С; если в 1С линия не указана или чужой группы — по загрузке."""
+    """Линия как в 1С; если в 1С линия не указана или не распознана — по загрузке."""
     code = code if code is not None else _line_1c(task)
     if code != task.line_code or not task.line_locked:
         task.seq = None
@@ -451,7 +459,7 @@ def move_task(
 
 def _check_group(task: models.ScheduleTask, line_code: str) -> None:
     line = LINE_BY_CODE.get(line_code)
-    if line is None or line.group != task.line_group:
+    if line is None or line.stage != 2 or (line.group != task.line_group and line_code != task.line_code and line_code != _line_1c(task)):
         raise ValueError(f"Заказ {task.number} можно ставить только на линии группы «{task.line_group}»")
 
 
