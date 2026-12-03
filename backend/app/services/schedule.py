@@ -196,6 +196,7 @@ def production_progress(session: Session, as_of: date) -> dict:
                 "plan": 0.0,
                 "month_plan": 0.0,
                 "actual": None,
+                "received": None,
                 "additional_shifts": None,
             },
         )
@@ -211,41 +212,52 @@ def production_progress(session: Session, as_of: date) -> dict:
     period = models.ImportSnapshot.summary["production_period"]
     snapshots = session.scalars(
         select(models.ImportSnapshot).where(
-            period[0].as_string() <= first.isoformat(), period[1].as_string() >= first.isoformat()
+            period[0].as_string() <= as_of.isoformat(), period[1].as_string() >= first.isoformat()
         )
     )
     available = []
     for snap in snapshots:
-        end = date.fromisoformat(snap.summary["production_period"][1])
+        start, end = map(date.fromisoformat, snap.summary["production_period"])
+        fact_start = max(first, start)
         fact_end = min(as_of, end, snap.created_at.date() - timedelta(days=1))
-        if fact_end >= first:
-            available.append((fact_end, snap.id, snap))
-    fact_through, _, snapshot = max(available, default=(None, 0, None))
+        if fact_end >= fact_start:
+            available.append(((fact_end - fact_start).days, fact_end, snap.id, fact_start, snap))
+    _, fact_through, _, fact_from, snapshot = max(available, default=(0, None, 0, None, None))
     status = "missing"
     unassigned = 0.0
-    if snapshot and fact_through:
+    if snapshot and fact_from and fact_through:
+        receipt_period = snapshot.summary.get("receipt_period")
+        has_receipts = bool(
+            receipt_period and receipt_period[0] <= fact_from.isoformat()
+            and receipt_period[1] >= fact_through.isoformat()
+        )
         output = models.ProductionOutput
         rows = session.scalars(
             select(output).where(
-                output.snapshot_id == snapshot.id, output.production_date.between(first, fact_through)
+                output.snapshot_id == snapshot.id, output.production_date.between(fact_from, fact_through)
             )
         )
-        status = "partial" if fact_through < as_of else "complete"
+        status = "complete" if fact_from == first and fact_through == as_of else "partial"
         actual = dict.fromkeys(STAGE2_GROUPS, 0.0)
+        received = dict.fromkeys(STAGE2_GROUPS, 0.0)
         for row in rows:
             if row.line_group in actual:
                 actual[row.line_group] += row.qty_done
+                received[row.line_group] += row.qty_received
             elif row.line_group not in EXCLUDED_GROUPS:
                 unassigned += row.qty_done
         for group, qty in actual.items():
             g = groups[group]
             g["actual"] = qty
+            if has_receipts:
+                g["received"] = received[group]
             if status == "complete" and as_of + timedelta(days=1) < next_month:
                 g["additional_shifts"] = math.ceil(max(0, g["plan"] - qty) / shift_output[group])
 
     return {
         "as_of": as_of,
         "snapshot_date": snapshot.created_at.date() if snapshot else None,
+        "fact_from": fact_from,
         "fact_through": fact_through,
         "status": status,
         "unassigned": unassigned,

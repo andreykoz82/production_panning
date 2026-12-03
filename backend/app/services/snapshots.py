@@ -110,7 +110,7 @@ def save_snapshot(session: Session, result: ImportResult, source: str) -> models
         output = result.production_output.astype(object).where(result.production_output.notna(), None)
         session.execute(
             insert(models.ProductionOutput),
-            _records(output, ["production_date", "line_group", "qty_done"], sid),
+            _records(output, ["production_date", "line_group", "qty_done", "qty_received"], sid),
         )
 
     if len(result.orders):

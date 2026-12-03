@@ -276,6 +276,7 @@ export interface Capacity {
 export interface ProductionProgress {
   as_of: string
   snapshot_date: string | null
+  fact_from: string | null
   fact_through: string | null
   status: 'complete' | 'partial' | 'missing'
   unassigned: number
@@ -286,6 +287,7 @@ export interface ProductionProgress {
     plan: number
     month_plan: number
     actual: number | null
+    received: number | null
     additional_shifts: number | null
   }[]
 }

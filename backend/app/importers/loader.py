@@ -17,6 +17,7 @@ from app.importers.quality import Issue, check_quality
 from app.importers.sales_plan import parse_sales_plan
 from app.importers.specs import effective_specs, is_nfp_component, parse_specs, spec_products
 from app.importers.stock import parse_stock
+from app.reference import warehouses as wh
 from app.reference.lines import GP_RELEASES_LOOKBACK_DAYS, LINE_BY_CODE
 
 # Верхняя граница отбора лабораторных и архивных проб по сверенной выгрузке 1С.
@@ -104,6 +105,7 @@ class ImportResult:
     issues: list[Issue] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
     production_period: list[str] | None = None
+    receipt_period: list[str] | None = None
     production_output: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
@@ -132,6 +134,7 @@ class ImportResult:
             "gp_lots": int(len(self.gp_lots)),
             "gp_releases": int(len(self.releases)),
             "production_period": self.production_period,
+            "receipt_period": self.receipt_period,
             "gp_in_transit": int(self.releases["in_transit"].sum()) if len(self.releases) else 0,
             "gp_in_transit_qty": float(self.releases.loc[self.releases["in_transit"], "qty"].sum())
             if len(self.releases)
@@ -214,9 +217,15 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     # Завершённые этапы — не заказы; по 2 ступени из них — выпуск, который мог не дойти до склада ГП
     finished = orders["status"].map(is_finished)
     releases = _releases(orders[finished & (orders["stage"] == 2)], gp_lots, catalog, today, movements)
+    cancelled = orders["status"].fillna("").str.lower().str.startswith("отмен")
     output = orders[
-        finished & (orders["stage"] == 2) & (orders["qty_done"] > 0) & orders["production_date"].notna()
+        ~cancelled & (orders["stage"] == 2) & (orders["qty_done"] > 0) & orders["production_date"].notna()
     ].copy()
+    if production_period is None and not output.empty:
+        production_period = [
+            output["production_date"].min().isoformat(),
+            output["production_date"].max().isoformat(),
+        ]
     output_item = match_to_catalog(output["gp_name"].fillna(""), catalog).fillna(output["item"])
     groups_by_item = items.drop_duplicates("name").set_index("name")["line_group"]
     groups_by_line = {code: line.group for code, line in LINE_BY_CODE.items() if line.stage == 2}
@@ -224,6 +233,20 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     production_output = output.groupby(["production_date", "line_group"], as_index=False, dropna=False)[
         "qty_done"
     ].sum()
+    receipt_period = None
+    production_output["qty_received"] = 0.0
+    if movements is not None:
+        receipt_period = [movements.attrs[key].isoformat() for key in ("start", "end")]
+        receipts = movements[
+            movements["warehouse"].map(wh.DEFAULT_ROLES) == wh.GP_CERT
+        ].loc[lambda rows: (rows["incoming"] > 0) & rows["when"].notna()]
+        groups_by_name = groups_by_item.rename(index=norm_name)
+        received = receipts.assign(
+            production_date=receipts["when"].map(lambda when: when.date()),
+            line_group=receipts["name_key"].map(groups_by_name[~groups_by_name.index.duplicated()]),
+        ).groupby(["production_date", "line_group"], as_index=False, dropna=False)["incoming"].sum()
+        received = received.rename(columns={"incoming": "qty_received"}).assign(qty_done=0.0)
+        production_output = pd.concat([production_output, received], ignore_index=True)
     orders = orders[~finished].reset_index(drop=True)
 
     result = ImportResult(
@@ -236,6 +259,7 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
         gp_lots=gp_lots,
         releases=releases,
         production_period=production_period,
+        receipt_period=receipt_period,
         production_output=production_output,
         files={
             "items": files.items.name,

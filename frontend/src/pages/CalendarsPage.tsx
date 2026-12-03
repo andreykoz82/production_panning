@@ -32,6 +32,48 @@ const localISO = (day: Date) => day.toLocaleDateString('sv-SE')
 const demandFor = (g: CapacityGroup) =>
   g.need != null || g.open_orders ? (g.need ?? 0) + (g.open_orders ?? 0) : null
 
+type ProgressGroup = ProductionProgress['groups'][number]
+const formatOutput = (value: number | null, unit: string) => value == null ? '—' : num.format(value) + ' ' + unit
+
+function ProgressRow({ group, complete, total = false }: { group: ProgressGroup; complete: boolean; total?: boolean }) {
+  const { unit, actual, plan, received, month_plan, additional_shifts } = group
+  const delta = complete && actual != null ? actual - plan : null
+  return (
+    <Table.Tr fw={total ? 700 : undefined} bg={total ? 'gray.1' : undefined}>
+      <Table.Th scope="row">{group.group}</Table.Th>
+      <Table.Td ta="right">{formatOutput(plan, unit)}</Table.Td>
+      <Table.Td ta="right">{formatOutput(actual, unit)}</Table.Td>
+      <Table.Td ta="right">{formatOutput(received, unit)}</Table.Td>
+      <Table.Td ta="right" c={delta == null || delta === 0 ? undefined : delta < 0 ? 'red' : 'green'}>
+        {delta == null ? '—' : signed.format(delta) + ' ' + unit}
+      </Table.Td>
+      <Table.Td ta="right">
+        {complete && actual != null && plan > 0 ? num.format(100 * actual / plan) + '%' : '—'}
+      </Table.Td>
+      <Table.Td ta="right">{formatOutput(month_plan, unit)}</Table.Td>
+      <Table.Td ta="right">{additional_shifts ?? '—'}</Table.Td>
+    </Table.Tr>
+  )
+}
+
+function progressTotals(groups: ProgressGroup[]): ProgressGroup[] {
+  return [...new Set(groups.map((g) => g.unit))].map((unit) => {
+    const sameUnit = groups.filter((g) => g.unit === unit)
+    const sum = (field: 'actual' | 'received' | 'additional_shifts') =>
+      sameUnit.every((g) => g[field] == null) ? null : sameUnit.reduce((acc, g) => acc + (g[field] ?? 0), 0)
+    return {
+      unit,
+      stage: sameUnit[0].stage,
+      group: 'Итого, ' + unit,
+      plan: sameUnit.reduce((acc, g) => acc + g.plan, 0),
+      month_plan: sameUnit.reduce((acc, g) => acc + g.month_plan, 0),
+      actual: sum('actual'),
+      received: sum('received'),
+      additional_shifts: sum('additional_shifts'),
+    }
+  })
+}
+
 export default function CalendarsPage() {
   const today = new Date()
   const [month, setMonth] = useState(() => localISO(today).slice(0, 7))
@@ -95,6 +137,7 @@ export default function CalendarsPage() {
   const lines = (data?.lines ?? []).filter(visible)
   const groups = (capacity?.groups ?? []).filter(visible)
   const totalUnits = [...new Set(groups.map((g) => g.unit))]
+  const progressGroups = (progress?.groups ?? []).filter(visible)
 
   return (
     <Stack>
@@ -262,7 +305,7 @@ export default function CalendarsPage() {
 
       <Section
         title="Выполнение плана производства"
-        description="План с начала месяца по выбранную дату включительно — мощность по текущему графику. Факт 2-й ступени — выпуск завершённых этапов из 1С."
+        description="План — мощность по графику с начала месяца. Факт 2-й ступени — «Выполнено» по дате производства из списка активных заказов 1С."
         actions={
           <TextInput
             label="Дата анализа"
@@ -283,12 +326,19 @@ export default function CalendarsPage() {
             {stage !== '1' && (
               <>
                 {progress.status === 'missing' && (
-                  <Text size="sm" c="dimmed">Загрузите отчёт 1С по этапам производства за период с начала выбранного месяца.</Text>
+                  <Text size="sm" c="dimmed">Загрузите или обновите «Список активных заказов» в разделе «Импорт из 1С».</Text>
                 )}
-                {progress.fact_through && progress.snapshot_date && (
+                {progress.fact_from && progress.fact_through && progress.snapshot_date && (
                   <Text size="xs" c="dimmed">
-                    Факт по {dateLabel(progress.fact_through)}, данные загружены {dateLabel(progress.snapshot_date)}.
-                    {progress.status === 'partial' && ' Отклонение и доп. смены появятся, когда факт охватит дату анализа.'}
+                    Факт за {dateLabel(progress.fact_from)} – {dateLabel(progress.fact_through)}, данные загружены {dateLabel(progress.snapshot_date)}.
+                    {progress.status === 'partial' && ' Для расчёта отклонения и доп. смен нужен факт за весь период анализа.'}
+                  </Text>
+                )}
+                {progress.fact_through && (
+                  <Text size="xs" c="dimmed">
+                    {progressGroups.some((g) => g.received != null)
+                      ? 'Приход на склад ГП показан по датам складских документов за тот же период. Он может включать выпуск предыдущих дней.'
+                      : 'Для сравнения со складом нужна ведомость «Приход-расход ГП» за тот же период в той же загрузке.'}
                   </Text>
                 )}
                 {progress.unassigned > 0 && (
@@ -297,12 +347,13 @@ export default function CalendarsPage() {
               </>
             )}
             <Box style={{ overflowX: 'auto' }}>
-              <Table fz="sm">
+              <Table fz="sm" stickyHeader={false}>
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>Группа линий</Table.Th>
                     <Table.Th ta="right">План на дату</Table.Th>
                     <Table.Th ta="right">Факт</Table.Th>
+                    <Table.Th ta="right">Приход на склад ГП</Table.Th>
                     <Table.Th ta="right">Отклонение</Table.Th>
                     <Table.Th ta="right">Выполнение</Table.Th>
                     <Table.Th ta="right">План месяца</Table.Th>
@@ -310,25 +361,13 @@ export default function CalendarsPage() {
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {progress.groups.filter(visible).map((g) => {
-                    const delta = progress.status === 'complete' && g.actual != null ? g.actual - g.plan : null
-                    return (
-                      <Table.Tr key={g.group}>
-                        <Table.Td fw={600}>{g.group}</Table.Td>
-                        <Table.Td ta="right">{num.format(g.plan)} {g.unit}</Table.Td>
-                        <Table.Td ta="right">{g.actual == null ? '—' : num.format(g.actual) + ' ' + g.unit}</Table.Td>
-                        <Table.Td ta="right" c={delta == null || delta === 0 ? undefined : delta < 0 ? 'red' : 'green'}>
-                          {delta == null ? '—' : signed.format(delta) + ' ' + g.unit}
-                        </Table.Td>
-                        <Table.Td ta="right">
-                          {delta != null && g.actual != null && g.plan > 0 ? num.format(100 * g.actual / g.plan) + '%' : '—'}
-                        </Table.Td>
-                        <Table.Td ta="right">{num.format(g.month_plan)} {g.unit}</Table.Td>
-                        <Table.Td ta="right">{g.additional_shifts ?? '—'}</Table.Td>
-                      </Table.Tr>
-                    )
-                  })}
+                  {progressGroups.map((g) => <ProgressRow key={g.group} group={g} complete={progress.status === 'complete'} />)}
                 </Table.Tbody>
+                <Table.Tfoot>
+                  {progressTotals(progressGroups).map((g) => (
+                    <ProgressRow key={g.unit} group={g} complete={progress.status === 'complete'} total />
+                  ))}
+                </Table.Tfoot>
               </Table>
             </Box>
             {stage !== '1' && (

@@ -218,7 +218,10 @@ def test_calendar_production_progress(client):
         snapshot = models.ImportSnapshot(
             source="folder",
             created_at=datetime(2026, 12, 3, 6),
-            summary={"production_period": ["2026-01-01", "2026-12-31"]},
+            summary={
+                "production_period": ["2026-01-01", "2026-12-31"],
+                "receipt_period": ["2026-12-01", "2026-12-03"],
+            },
         )
         session.add(snapshot)
         session.flush()
@@ -229,6 +232,7 @@ def test_calendar_production_progress(client):
                     production_date=date(2026, 12, day),
                     line_group=GROUP_BBL,
                     qty_done=qty,
+                    qty_received=qty / 2,
                 )
                 for day, qty in [(2, 20_000), (3, 50_000)]
             ]
@@ -250,6 +254,7 @@ def test_calendar_production_progress(client):
     assert progress["status"] == "complete"
     assert bbl["plan"] == 7 * LINE_BY_CODE["BBL-1"].capacity
     assert bbl["actual"] == 20_000 and bbl["additional_shifts"] == 6
+    assert bbl["received"] == 10_000
     assert all(row["actual"] is None for row in progress["groups"] if row["stage"] == 1)
 
     later = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()

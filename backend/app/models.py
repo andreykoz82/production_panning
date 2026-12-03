@@ -128,6 +128,7 @@ class ProductionOutput(_SnapshotRow, Base):
     production_date: Mapped[date] = mapped_column(Date)
     line_group: Mapped[str | None] = mapped_column(String(100))
     qty_done: Mapped[float] = mapped_column(Float)
+    qty_received: Mapped[float] = mapped_column(Float, default=0, server_default="0")
 
 
 class SalesPlanRow(_SnapshotRow, Base):
