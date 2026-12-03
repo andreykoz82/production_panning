@@ -217,6 +217,7 @@ def test_calendar_production_progress(client):
     with contextmanager(app.dependency_overrides[get_session])() as session:
         snapshot = models.ImportSnapshot(
             source="folder",
+            files={"gp_output": "Выпуск ГП.xlsx"},
             created_at=datetime(2026, 12, 3, 6),
             summary={
                 "production_period": ["2026-01-01", "2026-12-31"],
@@ -260,6 +261,21 @@ def test_calendar_production_progress(client):
     later = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()
     assert later["status"] == "partial" and later["fact_through"] == "2026-12-02"
     assert all(row["additional_shifts"] is None for row in later["groups"])
+
+
+def test_calendar_monthly_output(client, data_dir):
+    from app.importers.gp_output import parse_gp_output
+
+    report = parse_gp_output(data_dir / "Выпуск ГП.xlsx")
+    assert report.attrs["monthly"]
+    client.post("/api/imports/from-folder").raise_for_status()
+    month = report["production_date"].max().replace(day=1)
+    progress = client.get("/api/calendars/progress", params={"as_of": month.isoformat()}).json()
+    assert progress["status"] == "monthly" and progress["fact_through"] is None
+    assert progress["report_total"] == report.loc[
+        report["production_date"].map(lambda day: day.replace(day=1) == month), "qty_done"
+    ].sum()
+    assert all(row["additional_shifts"] is None for row in progress["groups"])
 
 
 def test_line_from_1c_by_default(client, data_dir):

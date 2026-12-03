@@ -305,7 +305,7 @@ export default function CalendarsPage() {
 
       <Section
         title="Выполнение плана производства"
-        description="План — мощность по графику с начала месяца. Факт 2-й ступени — «Выполнено» по дате производства из списка активных заказов 1С."
+        description="План — мощность по графику с начала месяца. Факт 2-й ступени — количество из отчёта 1С «Выпуск ГП»."
         actions={
           <TextInput
             label="Дата анализа"
@@ -326,7 +326,12 @@ export default function CalendarsPage() {
             {stage !== '1' && (
               <>
                 {progress.status === 'missing' && (
-                  <Text size="sm" c="dimmed">Загрузите или обновите «Список активных заказов» в разделе «Импорт из 1С».</Text>
+                  <Text size="sm" c="dimmed">Загрузите отчёт «Выпуск ГП» за выбранный месяц в разделе «Импорт из 1С».</Text>
+                )}
+                {progress.status === 'monthly' && (
+                  <Text size="sm" c="dimmed">
+                    Показан итог отчёта за {monthName(firstDay)}. Для отклонения на дату и расчёта доп. смен нужна выгрузка с разбивкой по дням.
+                  </Text>
                 )}
                 {progress.fact_from && progress.fact_through && progress.snapshot_date && (
                   <Text size="xs" c="dimmed">
@@ -334,11 +339,14 @@ export default function CalendarsPage() {
                     {progress.status === 'partial' && ' Для расчёта отклонения и доп. смен нужен факт за весь период анализа.'}
                   </Text>
                 )}
-                {progress.fact_through && (
+                {progress.report_total != null && (
+                  <Text size="sm" fw={600}>Всего по отчёту «Выпуск ГП» — {num.format(progress.report_total)} шт.</Text>
+                )}
+                {progress.status !== 'missing' && (
                   <Text size="xs" c="dimmed">
-                    {progressGroups.some((g) => g.received != null)
-                      ? 'Приход на склад ГП показан по датам складских документов за тот же период. Он может включать выпуск предыдущих дней.'
-                      : 'Для сравнения со складом нужна ведомость «Приход-расход ГП» за тот же период в той же загрузке.'}
+                    {progress.receipt_through
+                      ? `Приход на склад ГП по ${dateLabel(progress.receipt_through)} включительно. В него могут входить партии, выпущенные ранее.`
+                      : 'Для сравнения со складом загрузите «Приход-расход ГП» вместе с отчётом «Выпуск ГП».'}
                   </Text>
                 )}
                 {progress.unassigned > 0 && (
@@ -352,7 +360,7 @@ export default function CalendarsPage() {
                   <Table.Tr>
                     <Table.Th>Группа линий</Table.Th>
                     <Table.Th ta="right">План на дату</Table.Th>
-                    <Table.Th ta="right">Факт</Table.Th>
+                    <Table.Th ta="right">{progress.status === 'monthly' ? 'Факт по месяцу' : 'Факт'}</Table.Th>
                     <Table.Th ta="right">Приход на склад ГП</Table.Th>
                     <Table.Th ta="right">Отклонение</Table.Th>
                     <Table.Th ta="right">Выполнение</Table.Th>

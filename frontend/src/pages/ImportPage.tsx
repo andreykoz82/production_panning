@@ -38,6 +38,7 @@ const AREA: Record<string, string> = {
   specs: 'Спецификации',
   stock: 'Остатки',
   gp_movements: 'Приход-расход ГП',
+  gp_output: 'Выпуск ГП',
   plan: 'План продаж',
   orders: 'Заказы',
 }
@@ -114,7 +115,7 @@ export default function ImportPage() {
       <PageHeader
         title="Импорт данных из 1С"
         icon={<IconCloudDownload size={24} />}
-        description="Справочник ГП (actual_items), остатки по складам, ресурсные спецификации, планы продаж и этапы производства. Для расчёта неоприходованного выпуска добавьте «Приход-расход ГП» с детализацией по регистратору."
+        description="Справочник ГП (actual_items), остатки, спецификации, планы продаж и этапы производства. Для анализа в календарях добавьте «Выпуск ГП». Для сверки со складом добавьте «Приход-расход ГП» с детализацией по регистратору."
         actions={
           <>
             <Button
@@ -205,6 +206,7 @@ export default function ImportPage() {
           </SimpleGrid>
 
           {snap.files.gp_movements && <Text c="dimmed" size="sm">Движения ГП: {snap.files.gp_movements}</Text>}
+          {snap.files.gp_output && <Text c="dimmed" size="sm">Выпуск ГП: {snap.files.gp_output}</Text>}
 
           <Tabs defaultValue="issues">
             <Group justify="space-between">

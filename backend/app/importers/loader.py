@@ -10,6 +10,7 @@ import pandas as pd
 from app.importers.common import ReportFormatError, norm_name
 from app.importers.gp_lots import LOT_COLUMNS, parse_gp_lots
 from app.importers.gp_movements import parse_gp_movements
+from app.importers.gp_output import parse_gp_output
 from app.importers.items import parse_items
 from app.importers.matching import match_items_to_specs, match_to_catalog
 from app.importers.orders import ORDER_COLUMNS, is_finished, link_stage1_orders, parse_orders
@@ -27,6 +28,7 @@ GP_SAMPLE_ALLOWANCE = 135
 FILE_PATTERNS = {
     "items": "actual_items",
     "gp_movements": "приход-расход гп",
+    "gp_output": "выпуск гп",
     # «Остатки ГП со сроками годности» — отдельный отчёт по сериям, его проверяем раньше
     "gp_lots": "сроками годности",
     "stock": "остатки",
@@ -46,6 +48,7 @@ class SourceFiles:
     orders: Path | None = None
     gp_lots: Path | None = None
     gp_movements: Path | None = None
+    gp_output: Path | None = None
 
     @classmethod
     def from_folder(cls, folder: Path | str) -> "SourceFiles":
@@ -73,6 +76,7 @@ class SourceFiles:
             orders=found["orders"][0] if found["orders"] else None,
             gp_lots=found["gp_lots"][0] if found["gp_lots"] else None,
             gp_movements=found["gp_movements"][0] if found["gp_movements"] else None,
+            gp_output=found["gp_output"][0] if found["gp_output"] else None,
         )
 
 
@@ -105,6 +109,7 @@ class ImportResult:
     issues: list[Issue] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
     production_period: list[str] | None = None
+    production_monthly: bool = False
     receipt_period: list[str] | None = None
     production_output: pd.DataFrame = field(default_factory=pd.DataFrame)
 
@@ -134,6 +139,7 @@ class ImportResult:
             "gp_lots": int(len(self.gp_lots)),
             "gp_releases": int(len(self.releases)),
             "production_period": self.production_period,
+            "production_monthly": self.production_monthly,
             "receipt_period": self.receipt_period,
             "gp_in_transit": int(self.releases["in_transit"].sum()) if len(self.releases) else 0,
             "gp_in_transit_qty": float(self.releases.loc[self.releases["in_transit"], "qty"].sum())
@@ -169,7 +175,6 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     specs_eff = effective_specs(specs)
     plan = _read(parse_sales_plan, files.sales_plan)
     orders = _read(parse_orders, files.orders) if files.orders else pd.DataFrame(columns=ORDER_COLUMNS)
-    production_period = orders.attrs.get("report_period")
     gp_lots = _read(parse_gp_lots, files.gp_lots) if files.gp_lots else pd.DataFrame(columns=LOT_COLUMNS)
 
     movements = _read(parse_gp_movements, files.gp_movements) if files.gp_movements else None
@@ -217,19 +222,16 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     # Завершённые этапы — не заказы; по 2 ступени из них — выпуск, который мог не дойти до склада ГП
     finished = orders["status"].map(is_finished)
     releases = _releases(orders[finished & (orders["stage"] == 2)], gp_lots, catalog, today, movements)
-    cancelled = orders["status"].fillna("").str.lower().str.startswith("отмен")
-    output = orders[
-        ~cancelled & (orders["stage"] == 2) & (orders["qty_done"] > 0) & orders["production_date"].notna()
-    ].copy()
-    if production_period is None and not output.empty:
-        production_period = [
-            output["production_date"].min().isoformat(),
-            output["production_date"].max().isoformat(),
-        ]
-    output_item = match_to_catalog(output["gp_name"].fillna(""), catalog).fillna(output["item"])
+    output = _read(parse_gp_output, files.gp_output) if files.gp_output else pd.DataFrame(
+        columns=["production_date", "name", "number", "qty_done"],
+    )
     groups_by_item = items.drop_duplicates("name").set_index("name")["line_group"]
     groups_by_line = {code: line.group for code, line in LINE_BY_CODE.items() if line.stage == 2}
-    output["line_group"] = output["line_code"].map(groups_by_line).fillna(output_item.map(groups_by_item))
+    stage_lines = orders[orders["stage"] == 2].drop_duplicates("number").set_index("number")["line_code"]
+    output_item = match_to_catalog(output["name"], catalog)
+    output["line_group"] = output["number"].map(stage_lines).map(groups_by_line).fillna(
+        output_item.map(groups_by_item)
+    )
     production_output = output.groupby(["production_date", "line_group"], as_index=False, dropna=False)[
         "qty_done"
     ].sum()
@@ -258,7 +260,8 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
         orders=orders,
         gp_lots=gp_lots,
         releases=releases,
-        production_period=production_period,
+        production_period=output.attrs.get("period"),
+        production_monthly=output.attrs.get("monthly", False),
         receipt_period=receipt_period,
         production_output=production_output,
         files={
@@ -269,6 +272,7 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
             "orders": files.orders.name if files.orders else "",
             "gp_lots": files.gp_lots.name if files.gp_lots else "",
             "gp_movements": files.gp_movements.name if files.gp_movements else "",
+            "gp_output": files.gp_output.name if files.gp_output else "",
         },
     )
     result.issues = check_quality(result, today=today)

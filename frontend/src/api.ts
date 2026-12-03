@@ -278,7 +278,9 @@ export interface ProductionProgress {
   snapshot_date: string | null
   fact_from: string | null
   fact_through: string | null
-  status: 'complete' | 'partial' | 'missing'
+  receipt_through: string | null
+  report_total: number | null
+  status: 'complete' | 'partial' | 'missing' | 'monthly'
   unassigned: number
   groups: {
     group: string

@@ -352,16 +352,17 @@ def test_finished_stages_are_not_orders_and_track_releases(data_dir):
 
 
 def test_production_output_uses_full_report_history(data_dir, imported):
+    from app.importers.common import read_raw
     from app.importers.gp_movements import parse_gp_movements
-    from app.importers.orders import parse_orders
+    from app.importers.gp_output import parse_gp_output
 
-    orders = parse_orders(data_dir / "Список активных заказов 2 ступень.xlsx")
-    produced = orders.loc[
-        ~orders["status"].fillna("").str.lower().str.startswith("отмен")
-        & (orders["stage"] == 2) & orders["production_date"].notna()
-    ]
-    assert imported.production_period == orders.attrs["report_period"]
-    assert imported.production_output["qty_done"].sum() == produced["qty_done"].clip(lower=0).sum()
+    path = data_dir / "Выпуск ГП.xlsx"
+    report = parse_gp_output(path)
+    raw = read_raw(path)
+    total = raw.loc[raw[0] == "Итого", 3].iloc[0]
+    assert imported.production_period == report.attrs["period"]
+    assert imported.production_monthly == report.attrs["monthly"]
+    assert imported.production_output["qty_done"].sum() == total
     movements = parse_gp_movements(data_dir / "Приход-расход ГП.xlsx")
     receipts = movements.loc[movements["warehouse"] == "Склад готовой продукции", "incoming"]
     assert imported.production_output["qty_received"].sum() == receipts.clip(lower=0).sum()
