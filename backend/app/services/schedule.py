@@ -226,7 +226,7 @@ def production_progress(session: Session, as_of: date) -> dict:
                 available.append((-1, last, snap.id, last, snap, True))
             continue
         fact_start = max(first, start)
-        fact_end = min(as_of, end, snap.created_at.date() - timedelta(days=1))
+        fact_end = min(as_of, end, snap.created_at.date())
         if fact_end >= fact_start:
             available.append(((fact_end - fact_start).days, fact_end, snap.id, fact_start, snap, False))
     _, fact_through, _, fact_from, snapshot, monthly = max(available, default=(0, None, 0, None, None, False))

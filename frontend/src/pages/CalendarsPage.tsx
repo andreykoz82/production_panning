@@ -345,6 +345,7 @@ export default function CalendarsPage() {
                 {progress.fact_from && progress.fact_through && progress.snapshot_date && (
                   <Text size="xs" c="dimmed">
                     Факт за {dateLabel(progress.fact_from)} – {dateLabel(progress.fact_through)}, данные загружены {dateLabel(progress.snapshot_date)}.
+                    {progress.fact_through === progress.snapshot_date && ' За день загрузки показан выпуск на момент выгрузки.'}
                     {progress.status === 'partial' && ' Для расчёта отклонения и доп. смен нужен факт за весь период анализа.'}
                   </Text>
                 )}

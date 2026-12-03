@@ -258,8 +258,12 @@ def test_calendar_production_progress(client):
     assert bbl["received"] == 10_000
     assert all(row["actual"] is None for row in progress["groups"] if row["stage"] == 1)
 
-    later = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()
-    assert later["status"] == "partial" and later["fact_through"] == "2026-12-02"
+    same_day = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()
+    assert same_day["status"] == "complete" and same_day["fact_through"] == "2026-12-03"
+    assert same_day["report_total"] == 70_000
+
+    later = client.get("/api/calendars/progress", params={"as_of": "2026-12-04"}).json()
+    assert later["status"] == "partial" and later["fact_through"] == "2026-12-03"
     assert all(row["additional_shifts"] is None for row in later["groups"])
 
 
@@ -282,6 +286,8 @@ def test_calendar_daily_output(client, data_dir):
     assert progress["status"] == "complete" and progress["fact_through"] == cutoff.isoformat()
     assert progress["report_total"] == report.loc[report["production_date"] <= cutoff, "qty_done"].sum()
     assert progress["report_total"] < report["qty_done"].sum()
+    same_day = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()
+    assert same_day["status"] == "complete" and same_day["report_total"] == report["qty_done"].sum()
 
 
 def test_line_from_1c_by_default(client, data_dir):
