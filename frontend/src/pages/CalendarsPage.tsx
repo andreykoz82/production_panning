@@ -32,23 +32,32 @@ const localISO = (day: Date) => day.toLocaleDateString('sv-SE')
 const demandFor = (g: CapacityGroup) =>
   g.need != null || g.open_orders ? (g.need ?? 0) + (g.open_orders ?? 0) : null
 
-type ProgressGroup = ProductionProgress['groups'][number]
+type ProgressGroup = Omit<ProductionProgress['groups'][number], 'received'>
+type ComparisonPlan = 'plan' | 'month_plan' | null
 const formatOutput = (value: number | null, unit: string) => value == null ? '—' : num.format(value) + ' ' + unit
 
-function ProgressRow({ group, complete, total = false }: { group: ProgressGroup; complete: boolean; total?: boolean }) {
-  const { unit, actual, plan, received, month_plan, additional_shifts } = group
-  const delta = complete && actual != null ? actual - plan : null
+function ProgressRow({
+  group,
+  comparison,
+  total = false,
+}: {
+  group: ProgressGroup
+  comparison: ComparisonPlan
+  total?: boolean
+}) {
+  const { unit, actual, plan, month_plan, additional_shifts } = group
+  const target = comparison ? group[comparison] : null
+  const delta = target != null && actual != null ? actual - target : null
   return (
     <Table.Tr fw={total ? 700 : undefined} bg={total ? 'gray.1' : undefined}>
       <Table.Th scope="row">{group.group}</Table.Th>
       <Table.Td ta="right">{formatOutput(plan, unit)}</Table.Td>
       <Table.Td ta="right">{formatOutput(actual, unit)}</Table.Td>
-      <Table.Td ta="right">{formatOutput(received, unit)}</Table.Td>
       <Table.Td ta="right" c={delta == null || delta === 0 ? undefined : delta < 0 ? 'red' : 'green'}>
         {delta == null ? '—' : signed.format(delta) + ' ' + unit}
       </Table.Td>
       <Table.Td ta="right">
-        {complete && actual != null && plan > 0 ? num.format(100 * actual / plan) + '%' : '—'}
+        {target != null && target > 0 && actual != null ? num.format(100 * actual / target) + '%' : '—'}
       </Table.Td>
       <Table.Td ta="right">{formatOutput(month_plan, unit)}</Table.Td>
       <Table.Td ta="right">{additional_shifts ?? '—'}</Table.Td>
@@ -59,7 +68,7 @@ function ProgressRow({ group, complete, total = false }: { group: ProgressGroup;
 function progressTotals(groups: ProgressGroup[]): ProgressGroup[] {
   return [...new Set(groups.map((g) => g.unit))].map((unit) => {
     const sameUnit = groups.filter((g) => g.unit === unit)
-    const sum = (field: 'actual' | 'received' | 'additional_shifts') =>
+    const sum = (field: 'actual' | 'additional_shifts') =>
       sameUnit.every((g) => g[field] == null) ? null : sameUnit.reduce((acc, g) => acc + (g[field] ?? 0), 0)
     return {
       unit,
@@ -68,7 +77,6 @@ function progressTotals(groups: ProgressGroup[]): ProgressGroup[] {
       plan: sameUnit.reduce((acc, g) => acc + g.plan, 0),
       month_plan: sameUnit.reduce((acc, g) => acc + g.month_plan, 0),
       actual: sum('actual'),
-      received: sum('received'),
       additional_shifts: sum('additional_shifts'),
     }
   })
@@ -138,6 +146,8 @@ export default function CalendarsPage() {
   const groups = (capacity?.groups ?? []).filter(visible)
   const totalUnits = [...new Set(groups.map((g) => g.unit))]
   const progressGroups = (progress?.groups ?? []).filter(visible)
+  const monthlyProgress = progress?.status === 'monthly'
+  const comparison: ComparisonPlan = monthlyProgress ? 'month_plan' : progress?.status === 'complete' ? 'plan' : null
 
   return (
     <Stack>
@@ -328,9 +338,10 @@ export default function CalendarsPage() {
                 {progress.status === 'missing' && (
                   <Text size="sm" c="dimmed">Загрузите отчёт «Выпуск ГП» за выбранный месяц в разделе «Импорт из 1С».</Text>
                 )}
-                {progress.status === 'monthly' && (
+                {monthlyProgress && (
                   <Text size="sm" c="dimmed">
-                    Показан итог отчёта за {monthName(firstDay)}. Для отклонения на дату и расчёта доп. смен нужна выгрузка с разбивкой по дням.
+                    Итог отчёта за {monthName(firstDay)} сравнивается с планом на весь месяц.
+                    Для расчёта доп. смен на выбранную дату нужна разбивка выпуска по дням.
                   </Text>
                 )}
                 {progress.fact_from && progress.fact_through && progress.snapshot_date && (
@@ -341,13 +352,6 @@ export default function CalendarsPage() {
                 )}
                 {progress.report_total != null && (
                   <Text size="sm" fw={600}>Всего по отчёту «Выпуск ГП» — {num.format(progress.report_total)} шт.</Text>
-                )}
-                {progress.status !== 'missing' && (
-                  <Text size="xs" c="dimmed">
-                    {progress.receipt_through
-                      ? `Приход на склад ГП по ${dateLabel(progress.receipt_through)} включительно. В него могут входить партии, выпущенные ранее.`
-                      : 'Для сравнения со складом загрузите «Приход-расход ГП» вместе с отчётом «Выпуск ГП».'}
-                  </Text>
                 )}
                 {progress.unassigned > 0 && (
                   <Text size="sm" c="orange">{num.format(progress.unassigned)} шт. выпуска без группы линий.</Text>
@@ -360,20 +364,19 @@ export default function CalendarsPage() {
                   <Table.Tr>
                     <Table.Th>Группа линий</Table.Th>
                     <Table.Th ta="right">План на дату</Table.Th>
-                    <Table.Th ta="right">{progress.status === 'monthly' ? 'Факт по месяцу' : 'Факт'}</Table.Th>
-                    <Table.Th ta="right">Приход на склад ГП</Table.Th>
-                    <Table.Th ta="right">Отклонение</Table.Th>
-                    <Table.Th ta="right">Выполнение</Table.Th>
+                    <Table.Th ta="right">{monthlyProgress ? 'Факт по месяцу' : 'Факт'}</Table.Th>
+                    <Table.Th ta="right">{monthlyProgress ? 'Отклонение от плана месяца' : 'Отклонение на дату'}</Table.Th>
+                    <Table.Th ta="right">{monthlyProgress ? 'Выполнение плана месяца' : 'Выполнение на дату'}</Table.Th>
                     <Table.Th ta="right">План месяца</Table.Th>
                     <Table.Th ta="right">Доп. смены</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {progressGroups.map((g) => <ProgressRow key={g.group} group={g} complete={progress.status === 'complete'} />)}
+                  {progressGroups.map((g) => <ProgressRow key={g.group} group={g} comparison={comparison} />)}
                 </Table.Tbody>
                 <Table.Tfoot>
                   {progressTotals(progressGroups).map((g) => (
-                    <ProgressRow key={g.unit} group={g} complete={progress.status === 'complete'} total />
+                    <ProgressRow key={g.unit} group={g} comparison={comparison} total />
                   ))}
                 </Table.Tfoot>
               </Table>
