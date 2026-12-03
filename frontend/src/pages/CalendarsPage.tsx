@@ -33,21 +33,19 @@ const demandFor = (g: CapacityGroup) =>
   g.need != null || g.open_orders ? (g.need ?? 0) + (g.open_orders ?? 0) : null
 
 type ProgressGroup = Omit<ProductionProgress['groups'][number], 'received'>
-type ComparisonPlan = 'plan' | 'month_plan' | null
 const formatOutput = (value: number | null, unit: string) => value == null ? '—' : num.format(value) + ' ' + unit
 
 function ProgressRow({
   group,
-  comparison,
+  complete,
   total = false,
 }: {
   group: ProgressGroup
-  comparison: ComparisonPlan
+  complete: boolean
   total?: boolean
 }) {
   const { unit, actual, plan, month_plan, additional_shifts } = group
-  const target = comparison ? group[comparison] : null
-  const delta = target != null && actual != null ? actual - target : null
+  const delta = complete && actual != null ? actual - plan : null
   return (
     <Table.Tr fw={total ? 700 : undefined} bg={total ? 'gray.1' : undefined}>
       <Table.Th scope="row">{group.group}</Table.Th>
@@ -57,7 +55,7 @@ function ProgressRow({
         {delta == null ? '—' : signed.format(delta) + ' ' + unit}
       </Table.Td>
       <Table.Td ta="right">
-        {target != null && target > 0 && actual != null ? num.format(100 * actual / target) + '%' : '—'}
+        {complete && plan > 0 && actual != null ? num.format(100 * actual / plan) + '%' : '—'}
       </Table.Td>
       <Table.Td ta="right">{formatOutput(month_plan, unit)}</Table.Td>
       <Table.Td ta="right">{additional_shifts ?? '—'}</Table.Td>
@@ -147,7 +145,7 @@ export default function CalendarsPage() {
   const totalUnits = [...new Set(groups.map((g) => g.unit))]
   const progressGroups = (progress?.groups ?? []).filter(visible)
   const monthlyProgress = progress?.status === 'monthly'
-  const comparison: ComparisonPlan = monthlyProgress ? 'month_plan' : progress?.status === 'complete' ? 'plan' : null
+  const completeProgress = progress?.status === 'complete'
 
   return (
     <Stack>
@@ -340,8 +338,8 @@ export default function CalendarsPage() {
                 )}
                 {monthlyProgress && (
                   <Text size="sm" c="dimmed">
-                    Итог отчёта за {monthName(firstDay)} сравнивается с планом на весь месяц.
-                    Для расчёта доп. смен на выбранную дату нужна разбивка выпуска по дням.
+                    Показан итог отчёта за {monthName(firstDay)}.
+                    Для расчёта факта, отклонения и доп. смен на выбранную дату нужна разбивка выпуска по дням.
                   </Text>
                 )}
                 {progress.fact_from && progress.fact_through && progress.snapshot_date && (
@@ -364,19 +362,19 @@ export default function CalendarsPage() {
                   <Table.Tr>
                     <Table.Th>Группа линий</Table.Th>
                     <Table.Th ta="right">План на дату</Table.Th>
-                    <Table.Th ta="right">{monthlyProgress ? 'Факт по месяцу' : 'Факт'}</Table.Th>
-                    <Table.Th ta="right">{monthlyProgress ? 'Отклонение от плана месяца' : 'Отклонение на дату'}</Table.Th>
-                    <Table.Th ta="right">{monthlyProgress ? 'Выполнение плана месяца' : 'Выполнение на дату'}</Table.Th>
+                    <Table.Th ta="right">{monthlyProgress ? 'Факт по месяцу' : 'Факт на дату'}</Table.Th>
+                    <Table.Th ta="right">Отклонение на дату</Table.Th>
+                    <Table.Th ta="right">Выполнение на дату</Table.Th>
                     <Table.Th ta="right">План месяца</Table.Th>
                     <Table.Th ta="right">Доп. смены</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {progressGroups.map((g) => <ProgressRow key={g.group} group={g} comparison={comparison} />)}
+                  {progressGroups.map((g) => <ProgressRow key={g.group} group={g} complete={completeProgress} />)}
                 </Table.Tbody>
                 <Table.Tfoot>
                   {progressTotals(progressGroups).map((g) => (
-                    <ProgressRow key={g.unit} group={g} comparison={comparison} total />
+                    <ProgressRow key={g.unit} group={g} complete={completeProgress} total />
                   ))}
                 </Table.Tfoot>
               </Table>
