@@ -51,6 +51,7 @@ def is_finished(status) -> bool:
 
 
 _STAGE_DOC = re.compile(r"(КЛ\d{2}-[\d.]+)\s+от\s+(\d{2}\.\d{2}\.\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?)")
+_PERIOD = re.compile(r"Период:\s*(\d{2}\.\d{2}\.\d{4})\s*[-–—]\s*(\d{2}\.\d{2}\.\d{4})")
 
 
 def _datetime(value) -> datetime | None:
@@ -86,7 +87,16 @@ def parse_orders(path: Path | str, stage: int = 2) -> pd.DataFrame:
     )
     header = [clean(v) or "" for v in raw.iloc[head]]
     if "Запланировано" in header:
-        return _parse_stage_docs(raw, head, header)
+        orders = _parse_stage_docs(raw, head, header)
+        if "Выполнено" in header and any(h.startswith("Дата производства") for h in header):
+            for value in raw.iloc[:head].stack():
+                period = _PERIOD.fullmatch(clean(value) or "")
+                if period:
+                    start, end = map(to_date, period.groups())
+                    if start and end and start <= end:
+                        orders.attrs["report_period"] = [start.isoformat(), end.isoformat()]
+                    break
+        return orders
     return _parse_legacy(raw, head, header, stage)
 
 

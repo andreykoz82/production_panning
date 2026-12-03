@@ -121,6 +121,15 @@ class GpRelease(_SnapshotRow, Base):
     in_transit: Mapped[bool] = mapped_column(Boolean)  # выпущено, не оприходовано — считаем запасом
 
 
+class ProductionOutput(_SnapshotRow, Base):
+    """Факт завершённых этапов по датам и группам за период выгрузки 1С."""
+
+    __tablename__ = "production_output"
+    production_date: Mapped[date] = mapped_column(Date)
+    line_group: Mapped[str | None] = mapped_column(String(100))
+    qty_done: Mapped[float] = mapped_column(Float)
+
+
 class SalesPlanRow(_SnapshotRow, Base):
     __tablename__ = "sales_plan_row"
 

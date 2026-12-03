@@ -351,6 +351,17 @@ def test_finished_stages_are_not_orders_and_track_releases(data_dir):
     assert imported.summary["gp_in_transit_qty"] == 700
 
 
+def test_production_output_uses_full_report_history(data_dir, imported):
+    from app.importers.orders import is_finished, parse_orders
+
+    orders = parse_orders(data_dir / "Список активных заказов 2 ступень.xlsx")
+    completed = orders.loc[
+        orders["status"].map(is_finished) & (orders["stage"] == 2) & orders["production_date"].notna()
+    ]
+    assert imported.production_period == orders.attrs["report_period"]
+    assert imported.production_output["qty_done"].sum() == completed["qty_done"].clip(lower=0).sum()
+
+
 def test_releases_in_transit_rules():
     from datetime import datetime
 

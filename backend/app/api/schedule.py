@@ -105,6 +105,11 @@ def get_capacity(
     return svc.capacity(session, _month(month), months)
 
 
+@router.get("/api/calendars/progress")
+def get_progress(session: SessionDep, as_of: date):
+    return svc.production_progress(session, as_of)
+
+
 @router.put("/api/calendars/template")
 def put_template(body: TemplateIn, session: SessionDep):
     _guard(svc.set_template, session, body.line_code, body.mode, body.shifts)

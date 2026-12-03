@@ -208,6 +208,55 @@ def test_capacity_summary(client):
     assert any(g["unit"] == "кг" for g in data["groups"])
 
 
+def test_calendar_production_progress(client):
+    from contextlib import contextmanager
+    from datetime import date, datetime
+
+    from app.reference.lines import GROUP_BBL, LINE_BY_CODE
+
+    with contextmanager(app.dependency_overrides[get_session])() as session:
+        snapshot = models.ImportSnapshot(
+            source="folder",
+            created_at=datetime(2026, 12, 3, 6),
+            summary={"production_period": ["2026-01-01", "2026-12-31"]},
+        )
+        session.add(snapshot)
+        session.flush()
+        session.add_all(
+            [
+                models.ProductionOutput(
+                    snapshot_id=snapshot.id,
+                    production_date=date(2026, 12, day),
+                    line_group=GROUP_BBL,
+                    qty_done=qty,
+                )
+                for day, qty in [(2, 20_000), (3, 50_000)]
+            ]
+        )
+        session.commit()
+
+    changed = client.put(
+        "/api/calendars/days", json={"changes": [{"line_code": "BBL-1", "day": "2026-12-02", "shifts": 2}]}
+    )
+    assert changed.status_code == 200
+    calendar = client.get("/api/calendars", params={"month": "2026-12"}).json()
+    line = next(row for row in calendar["lines"] if row["line_code"] == "BBL-1")
+    assert line["days"][1]["shifts"] == 2
+    assert (line["workers"], line["setters"]) == (3, 1)
+
+    params = {"as_of": "2026-12-02"}
+    progress = client.get("/api/calendars/progress", params=params).json()
+    bbl = next(row for row in progress["groups"] if row["group"] == GROUP_BBL)
+    assert progress["status"] == "complete"
+    assert bbl["plan"] == 7 * LINE_BY_CODE["BBL-1"].capacity
+    assert bbl["actual"] == 20_000 and bbl["additional_shifts"] == 6
+    assert all(row["actual"] is None for row in progress["groups"] if row["stage"] == 1)
+
+    later = client.get("/api/calendars/progress", params={"as_of": "2026-12-03"}).json()
+    assert later["status"] == "partial" and later["fact_through"] == "2026-12-02"
+    assert all(row["additional_shifts"] is None for row in later["groups"])
+
+
 def test_line_from_1c_by_default(client, data_dir):
     from app.reference.lines import LINE_BY_CODE, line_from_1c
 

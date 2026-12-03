@@ -210,6 +210,8 @@ export interface CalendarLine {
   group: string
   mode: '5/2' | '24/7'
   template_shifts: number
+  workers: number
+  setters: number
   days: CalendarDay[]
   hours: number
 }
@@ -271,6 +273,23 @@ export interface Capacity {
   groups: CapacityGroup[]
 }
 
+export interface ProductionProgress {
+  as_of: string
+  snapshot_date: string | null
+  fact_through: string | null
+  status: 'complete' | 'partial' | 'missing'
+  unassigned: number
+  groups: {
+    group: string
+    stage: number
+    unit: string
+    plan: number
+    month_plan: number
+    actual: number | null
+    additional_shifts: number | null
+  }[]
+}
+
 const json = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
@@ -279,6 +298,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 export const scheduleApi = {
   month: (month: string) => request<CalendarMonth>(`/api/calendars?month=${month}`),
+  progress: (asOf: string) => request<ProductionProgress>(`/api/calendars/progress?as_of=${asOf}`),
   setTemplate: (line_code: string, mode: string, shifts: number) =>
     request('/api/calendars/template', json('PUT', { line_code, mode, shifts })),
   setDays: (changes: { line_code: string; day: string; shifts: number | null; reason?: string }[]) =>

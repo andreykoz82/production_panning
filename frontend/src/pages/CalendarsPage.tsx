@@ -14,50 +14,69 @@ import {
   Tooltip,
 } from '@mantine/core'
 import { IconCalendarTime, IconRestore } from '@tabler/icons-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import { scheduleApi, type CalendarLine, type CalendarMonth, type Capacity } from '../api'
+import { scheduleApi, type CalendarLine, type CalendarMonth, type Capacity, type CapacityGroup, type ProductionProgress } from '../api'
 import { PageHeader, Section } from '../ui'
 
 const num = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 })
-const monthName = (iso: string) => new Date(iso).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
+const calendarDate = (iso: string) => new Date(iso + 'T00:00:00')
+const monthName = (iso: string) => calendarDate(iso).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
+const dateLabel = (iso: string) => calendarDate(iso).toLocaleDateString('ru-RU')
+const signed = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0, signDisplay: 'exceptZero' })
 
 const WEEKDAY = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб']
 const SHIFT_BG = ['transparent', '#c3fae8', '#63e6be', '#20c997']
 
-function thisMonth() {
-  const d = new Date()
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
+const localISO = (day: Date) => day.toLocaleDateString('sv-SE')
+const demandFor = (g: CapacityGroup) =>
+  g.need != null || g.open_orders ? (g.need ?? 0) + (g.open_orders ?? 0) : null
 
 export default function CalendarsPage() {
-  const [month, setMonth] = useState(thisMonth())
+  const today = new Date()
+  const [month, setMonth] = useState(() => localISO(today).slice(0, 7))
+  const [selectedDate, setSelectedDate] = useState('')
   const [stage, setStage] = useState<'2' | '1' | 'all'>('2')
   const [data, setData] = useState<CalendarMonth | null>(null)
   const [capacity, setCapacity] = useState<Capacity | null>(null)
+  const [progress, setProgress] = useState<ProductionProgress | null>(null)
   const [months, setMonths] = useState('3')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
 
-  const load = useCallback(() => {
-    scheduleApi
-      .month(month)
-      .then(setData)
-      .catch((e: Error) => setError(e.message))
-    scheduleApi
-      .capacity(month, Number(months))
-      .then(setCapacity)
-      .catch((e: Error) => setError(e.message))
-  }, [month, months])
+  const firstDay = month + '-01'
+  const lastDay = month + '-' + new Date(Number(month.slice(0, 4)), Number(month.slice(5)), 0).getDate()
+  const yesterday = localISO(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1))
+  const asOf = selectedDate || (yesterday < firstDay ? firstDay : yesterday > lastDay ? lastDay : yesterday)
 
-  useEffect(load, [load])
+  useEffect(() => {
+    let active = true
+    scheduleApi.month(month).then((value) => active && setData(value))
+      .catch((e: Error) => active && setError(e.message))
+    return () => { active = false }
+  }, [month, revision])
+
+  useEffect(() => {
+    let active = true
+    scheduleApi.capacity(month, Number(months)).then((value) => active && setCapacity(value))
+      .catch((e: Error) => active && setError(e.message))
+    return () => { active = false }
+  }, [month, months, revision])
+
+  useEffect(() => {
+    let active = true
+    scheduleApi.progress(asOf).then((value) => active && setProgress(value))
+      .catch((e: Error) => active && setError(e.message))
+    return () => { active = false }
+  }, [asOf, revision])
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true)
     setError(null)
     try {
       await fn()
-      load()
+      setRevision((value) => value + 1)
     } catch (e) {
       setError((e as Error).message)
     } finally {
@@ -72,7 +91,10 @@ export default function CalendarsPage() {
     act(() => scheduleApi.setDays([{ line_code: line.line_code, day: d.day, shifts }]))
   }
 
-  const lines = (data?.lines ?? []).filter((l) => stage === 'all' || String(l.stage) === stage)
+  const visible = (row: { stage: number }) => stage === 'all' || String(row.stage) === stage
+  const lines = (data?.lines ?? []).filter(visible)
+  const groups = (capacity?.groups ?? []).filter(visible)
+  const totalUnits = [...new Set(groups.map((g) => g.unit))]
 
   return (
     <Stack>
@@ -86,7 +108,11 @@ export default function CalendarsPage() {
           label="Месяц"
           type="month"
           value={month}
-          onChange={(e) => e.currentTarget.value && setMonth(e.currentTarget.value)}
+          onChange={(e) => {
+            if (!e.currentTarget.value) return
+            setMonth(e.currentTarget.value)
+            setSelectedDate('')
+          }}
           w={180}
         />
         <SegmentedControl
@@ -109,10 +135,10 @@ export default function CalendarsPage() {
       </Group>
       {error && <Alert color="red">{error}</Alert>}
 
-      {capacity && (
+      {capacity?.months[0] === firstDay && (
         <Section
           title="Сколько выпустят группы линий при таком графике"
-          description={`Часы работы по календарю × норма линии. Текущий месяц — с ${new Date(capacity.from).toLocaleDateString('ru-RU')}.${
+          description={`Часы работы по календарю × норма линии. Доступная мощность — с ${dateLabel(capacity.from)}.${
             capacity.horizon_months
               ? ` Предстоит выпустить = остаток открытых этапов + потребность к фасовке из последнего расчёта на ${capacity.horizon_months} мес. — сравнивайте с мощностью за тот же срок.`
               : ''
@@ -145,10 +171,8 @@ export default function CalendarsPage() {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {capacity.groups
-                  .filter((g) => stage === 'all' || String(g.stage) === stage)
-                  .map((g) => {
-                    const demand = g.need != null || g.open_orders ? (g.need ?? 0) + (g.open_orders ?? 0) : null
+                {groups.map((g) => {
+                    const demand = demandFor(g)
                     const load = demand != null && g.total ? demand / g.total : null
                     return (
                       <Table.Tr key={g.group}>
@@ -203,12 +227,121 @@ export default function CalendarsPage() {
                     )
                   })}
               </Table.Tbody>
+              <Table.Tfoot>
+                {totalUnits.map((unit) => {
+                  const sameUnit = groups.filter((g) => g.unit === unit)
+                  const demand = sameUnit.map(demandFor).filter((value) => value != null)
+                  return (
+                    <Table.Tr key={unit}>
+                      <Table.Th>Итого, {unit}</Table.Th>
+                      {capacity.months.map((m, index) => (
+                        <Table.Th key={m} ta="right">
+                          {num.format(sameUnit.reduce((sum, g) => sum + g.months[index].output, 0))} {unit}
+                          <Text size="xs" c="dimmed">
+                            {num.format(sameUnit.reduce((sum, g) => sum + g.months[index].hours, 0))} ч
+                          </Text>
+                        </Table.Th>
+                      ))}
+                      <Table.Th ta="right">
+                        {num.format(sameUnit.reduce((sum, g) => sum + g.total, 0))} {unit}
+                        <Text size="xs" c="dimmed">
+                          {num.format(sameUnit.reduce((sum, g) => sum + g.total_hours, 0))} ч
+                        </Text>
+                      </Table.Th>
+                      <Table.Th ta="right">
+                        {demand.length ? num.format(demand.reduce((sum, value) => sum + value, 0)) + ' ' + unit : '—'}
+                      </Table.Th>
+                    </Table.Tr>
+                  )
+                })}
+              </Table.Tfoot>
             </Table>
           </Box>
         </Section>
       )}
 
-      {data && (
+      <Section
+        title="Выполнение плана производства"
+        description="План с начала месяца по выбранную дату включительно — мощность по текущему графику. Факт 2-й ступени — выпуск завершённых этапов из 1С."
+        actions={
+          <TextInput
+            label="Дата анализа"
+            type="date"
+            min={firstDay}
+            max={lastDay}
+            value={asOf}
+            onChange={(e) => {
+              const value = e.currentTarget.value
+              if (value >= firstDay && value <= lastDay) setSelectedDate(value)
+            }}
+          />
+        }
+      >
+        {progress?.as_of === asOf && (
+          <Stack gap="xs">
+            {stage !== '2' && <Text size="xs" c="dimmed">Факт выпуска 1-й ступени отсутствует в выгрузке 1С.</Text>}
+            {stage !== '1' && (
+              <>
+                {progress.status === 'missing' && (
+                  <Text size="sm" c="dimmed">Загрузите отчёт 1С по этапам производства за период с начала выбранного месяца.</Text>
+                )}
+                {progress.fact_through && progress.snapshot_date && (
+                  <Text size="xs" c="dimmed">
+                    Факт по {dateLabel(progress.fact_through)}, данные загружены {dateLabel(progress.snapshot_date)}.
+                    {progress.status === 'partial' && ' Отклонение и доп. смены появятся, когда факт охватит дату анализа.'}
+                  </Text>
+                )}
+                {progress.unassigned > 0 && (
+                  <Text size="sm" c="orange">{num.format(progress.unassigned)} шт. выпуска без группы линий.</Text>
+                )}
+              </>
+            )}
+            <Box style={{ overflowX: 'auto' }}>
+              <Table fz="sm">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Группа линий</Table.Th>
+                    <Table.Th ta="right">План на дату</Table.Th>
+                    <Table.Th ta="right">Факт</Table.Th>
+                    <Table.Th ta="right">Отклонение</Table.Th>
+                    <Table.Th ta="right">Выполнение</Table.Th>
+                    <Table.Th ta="right">План месяца</Table.Th>
+                    <Table.Th ta="right">Доп. смены</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {progress.groups.filter(visible).map((g) => {
+                    const delta = progress.status === 'complete' && g.actual != null ? g.actual - g.plan : null
+                    return (
+                      <Table.Tr key={g.group}>
+                        <Table.Td fw={600}>{g.group}</Table.Td>
+                        <Table.Td ta="right">{num.format(g.plan)} {g.unit}</Table.Td>
+                        <Table.Td ta="right">{g.actual == null ? '—' : num.format(g.actual) + ' ' + g.unit}</Table.Td>
+                        <Table.Td ta="right" c={delta == null || delta === 0 ? undefined : delta < 0 ? 'red' : 'green'}>
+                          {delta == null ? '—' : signed.format(delta) + ' ' + g.unit}
+                        </Table.Td>
+                        <Table.Td ta="right">
+                          {delta != null && g.actual != null && g.plan > 0 ? num.format(100 * g.actual / g.plan) + '%' : '—'}
+                        </Table.Td>
+                        <Table.Td ta="right">{num.format(g.month_plan)} {g.unit}</Table.Td>
+                        <Table.Td ta="right">{g.additional_shifts ?? '—'}</Table.Td>
+                      </Table.Tr>
+                    )
+                  })}
+                </Table.Tbody>
+              </Table>
+            </Box>
+            {stage !== '1' && (
+              <Text size="xs" c="dimmed">
+                Доп. смены — оценка для покрытия отставания по норме самой производительной линии группы.
+                При добавлении смен вручную проверьте свободные дни и потребность в персонале ниже.
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Section>
+
+      {data?.month === firstDay && (
         <Section p={0}>
           <Box style={{ overflowX: 'auto' }}>
             <Table withColumnBorders highlightOnHover={false} fz="xs" style={{ minWidth: 1100 }} stickyHeader={false}>
@@ -217,7 +350,7 @@ export default function CalendarsPage() {
                   <Table.Th miw={150}>Линия</Table.Th>
                   <Table.Th miw={170}>Шаблон</Table.Th>
                   {data.days.map((d) => {
-                    const dt = new Date(d.day)
+                    const dt = calendarDate(d.day)
                     return (
                       <Table.Th key={d.day} ta="center" p={2} bg={d.workday ? undefined : 'gray.1'}>
                         <div>{dt.getDate()}</div>
@@ -271,7 +404,7 @@ export default function CalendarsPage() {
                     {line.days.map((d, idx) => (
                       <Tooltip
                         key={d.day}
-                        label={`${new Date(d.day).toLocaleDateString('ru-RU')}: ${d.shifts} см.${d.manual ? ` (вручную, по шаблону ${d.template})` : ''}${d.reason ? ` — ${d.reason}` : ''}`}
+                        label={`${dateLabel(d.day)}: ${d.shifts} см.${d.manual ? ` (вручную, по шаблону ${d.template})` : ''}${d.reason ? ` — ${d.reason}` : ''}`}
                         openDelay={400}
                       >
                         <Table.Td
@@ -295,6 +428,23 @@ export default function CalendarsPage() {
                   </Table.Tr>
                 ))}
               </Table.Tbody>
+              <Table.Tfoot>
+                <Table.Tr>
+                  <Table.Th colSpan={2}>Потребность в персонале, чел.-смен</Table.Th>
+                  {data.days.map((d, index) => {
+                    const workers = lines.reduce((sum, line) => sum + line.workers * line.days[index].shifts, 0)
+                    const setters = lines.reduce((sum, line) => sum + line.setters * line.days[index].shifts, 0)
+                    return (
+                      <Tooltip key={d.day} label={`Рабочие: ${workers}, наладчики: ${setters} чел.-смен`}>
+                        <Table.Th ta="center" p={2} bg={d.workday ? undefined : 'gray.1'}>
+                          {workers + setters}
+                        </Table.Th>
+                      </Tooltip>
+                    )
+                  })}
+                  <Table.Td />
+                </Table.Tr>
+              </Table.Tfoot>
             </Table>
           </Box>
         </Section>

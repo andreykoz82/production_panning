@@ -17,7 +17,7 @@ from app.importers.quality import Issue, check_quality
 from app.importers.sales_plan import parse_sales_plan
 from app.importers.specs import effective_specs, is_nfp_component, parse_specs, spec_products
 from app.importers.stock import parse_stock
-from app.reference.lines import GP_RELEASES_LOOKBACK_DAYS
+from app.reference.lines import GP_RELEASES_LOOKBACK_DAYS, LINE_BY_CODE
 
 # Верхняя граница отбора лабораторных и архивных проб по сверенной выгрузке 1С.
 GP_SAMPLE_ALLOWANCE = 135
@@ -103,6 +103,8 @@ class ImportResult:
     releases: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=RELEASE_COLUMNS))
     issues: list[Issue] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
+    production_period: list[str] | None = None
+    production_output: pd.DataFrame = field(default_factory=pd.DataFrame)
 
     @property
     def summary(self) -> dict:
@@ -129,6 +131,7 @@ class ImportResult:
             "orders_stage2": int((self.orders["stage"] == 2).sum()),
             "gp_lots": int(len(self.gp_lots)),
             "gp_releases": int(len(self.releases)),
+            "production_period": self.production_period,
             "gp_in_transit": int(self.releases["in_transit"].sum()) if len(self.releases) else 0,
             "gp_in_transit_qty": float(self.releases.loc[self.releases["in_transit"], "qty"].sum())
             if len(self.releases)
@@ -163,6 +166,7 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     specs_eff = effective_specs(specs)
     plan = _read(parse_sales_plan, files.sales_plan)
     orders = _read(parse_orders, files.orders) if files.orders else pd.DataFrame(columns=ORDER_COLUMNS)
+    production_period = orders.attrs.get("report_period")
     gp_lots = _read(parse_gp_lots, files.gp_lots) if files.gp_lots else pd.DataFrame(columns=LOT_COLUMNS)
 
     movements = _read(parse_gp_movements, files.gp_movements) if files.gp_movements else None
@@ -210,6 +214,16 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
     # Завершённые этапы — не заказы; по 2 ступени из них — выпуск, который мог не дойти до склада ГП
     finished = orders["status"].map(is_finished)
     releases = _releases(orders[finished & (orders["stage"] == 2)], gp_lots, catalog, today, movements)
+    output = orders[
+        finished & (orders["stage"] == 2) & (orders["qty_done"] > 0) & orders["production_date"].notna()
+    ].copy()
+    output_item = match_to_catalog(output["gp_name"].fillna(""), catalog).fillna(output["item"])
+    groups_by_item = items.drop_duplicates("name").set_index("name")["line_group"]
+    groups_by_line = {code: line.group for code, line in LINE_BY_CODE.items() if line.stage == 2}
+    output["line_group"] = output["line_code"].map(groups_by_line).fillna(output_item.map(groups_by_item))
+    production_output = output.groupby(["production_date", "line_group"], as_index=False, dropna=False)[
+        "qty_done"
+    ].sum()
     orders = orders[~finished].reset_index(drop=True)
 
     result = ImportResult(
@@ -221,6 +235,8 @@ def import_sources(files: SourceFiles, today: date | None = None) -> ImportResul
         orders=orders,
         gp_lots=gp_lots,
         releases=releases,
+        production_period=production_period,
+        production_output=production_output,
         files={
             "items": files.items.name,
             "stock": files.stock.name,

@@ -12,11 +12,13 @@ from app import models
 from app.planning.calendar import add_workdays, is_workday
 from app.reference import warehouses as wh
 from app.reference.lines import (
+    EXCLUDED_GROUPS,
     GP_CERTIFICATION_DAYS,
     LINE_BY_CODE,
     LINE_TITLES,
     LINES,
     NFP_QUARANTINE_WORKDAYS,
+    SHIFT_HOURS,
     STAGE2_GROUPS,
     line_from_1c,
 )
@@ -98,6 +100,8 @@ def month_grid(session: Session, month: date) -> dict:
                 "group": line.group,
                 "mode": cal.mode,
                 "template_shifts": cal.shifts,
+                "workers": line.workers,
+                "setters": line.setters,
                 "days": [
                     {
                         "day": day,
@@ -156,8 +160,9 @@ def capacity(session: Session, first_month: date, months: int = 3, today: date |
         cal = cals[line.code]
         for cell, ms in zip(g["months"], month_starts, strict=True):
             d = max(ms, today)
+            end = (ms + timedelta(days=32)).replace(day=1)
             hours = 0
-            while d.month == ms.month:
+            while d < end:
                 hours += cal.hours_on(d)
                 d += timedelta(days=1)
             cell["hours"] += hours
@@ -171,6 +176,79 @@ def capacity(session: Session, first_month: date, months: int = 3, today: date |
         "months": month_starts,
         "from": max(first_month.replace(day=1), today),
         "horizon_months": run.params.get("horizon_months") if run else None,
+        "groups": list(groups.values()),
+    }
+
+
+def production_progress(session: Session, as_of: date) -> dict:
+    first = as_of.replace(day=1)
+    next_month = (first + timedelta(days=32)).replace(day=1)
+    cals = load_calendars(session)
+    groups: dict[str, dict] = {}
+    shift_output: dict[str, float] = {}
+    for line in LINES:
+        g = groups.setdefault(
+            line.group,
+            {
+                "group": line.group,
+                "stage": line.stage,
+                "unit": "шт" if line.stage == 2 else "кг",
+                "plan": 0.0,
+                "month_plan": 0.0,
+                "actual": None,
+                "additional_shifts": None,
+            },
+        )
+        for offset in range((next_month - first).days):
+            day = first + timedelta(days=offset)
+            output = cals[line.code].hours_on(day) * line.per_hour
+            g["month_plan"] += output
+            if day <= as_of:
+                g["plan"] += output
+        shift_output[line.group] = max(shift_output.get(line.group, 0), line.per_hour * SHIFT_HOURS)
+
+    # Берём один снимок с наибольшим покрытием периода анализа.
+    period = models.ImportSnapshot.summary["production_period"]
+    snapshots = session.scalars(
+        select(models.ImportSnapshot).where(
+            period[0].as_string() <= first.isoformat(), period[1].as_string() >= first.isoformat()
+        )
+    )
+    available = []
+    for snap in snapshots:
+        end = date.fromisoformat(snap.summary["production_period"][1])
+        fact_end = min(as_of, end, snap.created_at.date() - timedelta(days=1))
+        if fact_end >= first:
+            available.append((fact_end, snap.id, snap))
+    fact_through, _, snapshot = max(available, default=(None, 0, None))
+    status = "missing"
+    unassigned = 0.0
+    if snapshot and fact_through:
+        output = models.ProductionOutput
+        rows = session.scalars(
+            select(output).where(
+                output.snapshot_id == snapshot.id, output.production_date.between(first, fact_through)
+            )
+        )
+        status = "partial" if fact_through < as_of else "complete"
+        actual = dict.fromkeys(STAGE2_GROUPS, 0.0)
+        for row in rows:
+            if row.line_group in actual:
+                actual[row.line_group] += row.qty_done
+            elif row.line_group not in EXCLUDED_GROUPS:
+                unassigned += row.qty_done
+        for group, qty in actual.items():
+            g = groups[group]
+            g["actual"] = qty
+            if status == "complete" and as_of + timedelta(days=1) < next_month:
+                g["additional_shifts"] = math.ceil(max(0, g["plan"] - qty) / shift_output[group])
+
+    return {
+        "as_of": as_of,
+        "snapshot_date": snapshot.created_at.date() if snapshot else None,
+        "fact_through": fact_through,
+        "status": status,
+        "unassigned": unassigned,
         "groups": list(groups.values()),
     }
 
