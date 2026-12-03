@@ -2,6 +2,7 @@
 <project version="4">
   <component name="ProjectModuleManager">
     <modules>
+      <module fileurl="file://$PROJECT_DIR$/.idea/production-planning.iml" filepath="$PROJECT_DIR$/.idea/production-planning.iml" />
       <module fileurl="file://$PROJECT_DIR$/.idea/production_panning.iml" filepath="$PROJECT_DIR$/.idea/production_panning.iml" />
     </modules>
   </component>
