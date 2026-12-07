@@ -187,6 +187,17 @@ class PlanRun(Base):
     nfp: Mapped[list] = mapped_column(JSON)
 
 
+class LineSettings(Base):
+    """Ручные нормы из справочника «Линии и мощности»."""
+
+    __tablename__ = "line_settings"
+    line_code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    capacity: Mapped[float] = mapped_column(Float)
+    setters: Mapped[int] = mapped_column(Integer)
+    workers: Mapped[int] = mapped_column(Integer)
+    min_batch_override: Mapped[int | None] = mapped_column(Integer)
+
+
 class LineTemplate(Base):
     """Исходный шаблон линии для месяцев без собственной настройки."""
 

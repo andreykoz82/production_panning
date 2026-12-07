@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -32,7 +33,7 @@ import pandas as pd
 from app.importers.specs import analog_key
 from app.planning.calendar import add_months, add_workdays, month_end, workdays, workdays_in_month
 from app.reference import warehouses as wh
-from app.reference.lines import NFP_QUARANTINE_WORKDAYS, STAGE2_GROUPS, lines_in_group
+from app.reference.lines import LINES, NFP_QUARANTINE_WORKDAYS, STAGE2_GROUPS, LineSpec, lines_in_group
 from app.reference.material_kinds import kind_rank
 from app.reference.stm import is_stm
 
@@ -154,8 +155,8 @@ def _series_plan(
     return need, series
 
 
-def _min_batch(group: str | None) -> float:
-    lines = lines_in_group(group) if group else []
+def _min_batch(group: str | None, line_specs: Collection[LineSpec]) -> float:
+    lines = lines_in_group(group, line_specs) if group else []
     return min(line.min_batch for line in lines) if lines else 0.0
 
 
@@ -185,7 +186,9 @@ class _Pool:
         self.left[key] = self.get(key) - qty
 
 
-def calculate_stage2(data: PlanningData, params: Stage2Params) -> Stage2Result:
+def calculate_stage2(
+    data: PlanningData, params: Stage2Params, *, line_specs: Collection[LineSpec] = LINES
+) -> Stage2Result:
     calc_date = params.calc_date
     factors = _horizon_factors(calc_date, params.horizon_months)
     quarantine_ready = add_workdays(calc_date, NFP_QUARANTINE_WORKDAYS)
@@ -241,7 +244,7 @@ def calculate_stage2(data: PlanningData, params: Stage2Params) -> Stage2Result:
         transit_q = float(transit.get(it.name, 0.0))
         raw_need = plan_h - stock_gp - transit_q - orders_q
         min_s, max_s = _positive(it.min_series), _positive(it.max_series)
-        mb = max(_min_batch(it.line_group), min_s or 0.0)
+        mb = max(_min_batch(it.line_group, line_specs), min_s or 0.0)
         need, series = (0.0, 0) if raw_need <= 0 else _series_plan(raw_need, mb, min_s, max_s)
         rows.append(
             {

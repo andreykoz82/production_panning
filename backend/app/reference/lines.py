@@ -6,6 +6,7 @@
 """
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from app.importers.common import norm_name
@@ -28,6 +29,7 @@ class LineSpec:
     setters: int
     workers: int
     note: str
+    min_batch_override: int | None = None
 
     @property
     def per_hour(self) -> float:
@@ -36,7 +38,11 @@ class LineSpec:
     @property
     def min_batch(self) -> float | None:
         """Минимальная партия фасовки = выпуск за время переналадки (1 ч). Для 1 ступени не задана."""
-        return self.per_hour * CHANGEOVER_HOURS[2] if self.stage == 2 else None
+        if self.stage != 2:
+            return None
+        if self.min_batch_override is not None:
+            return self.min_batch_override
+        return self.per_hour * CHANGEOVER_HOURS[2]
 
 
 GROUP_BBL = "Линия ББЛ"
@@ -118,5 +124,5 @@ def line_from_1c(name: str | None) -> str | None:
     return None
 
 
-def lines_in_group(group: str) -> list[LineSpec]:
-    return [line for line in LINES if line.group == group]
+def lines_in_group(group: str, lines: Iterable[LineSpec] = LINES) -> list[LineSpec]:
+    return [line for line in lines if line.group == group]

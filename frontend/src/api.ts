@@ -60,10 +60,14 @@ export interface Line {
   unit: string
   per_hour: number
   min_batch: number | null
+  min_batch_override: number | null
   setters: number
   workers: number
   note: string
+  customized: boolean
 }
+
+export type LineSettings = Pick<Line, 'capacity' | 'setters' | 'workers' | 'min_batch_override'>
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init)
@@ -85,6 +89,9 @@ export const api = {
   issues: (id: number) => request<Issue[]>(`/api/imports/${id}/issues`),
   items: (id: number) => request<Item[]>(`/api/imports/${id}/items`),
   lines: () => request<Line[]>('/api/reference/lines'),
+  setLine: (code: string, settings: LineSettings) =>
+    request<Line>(`/api/reference/lines/${encodeURIComponent(code)}`, json('PUT', settings)),
+  resetLine: (code: string) => request<Line>(`/api/reference/lines/${encodeURIComponent(code)}`, { method: 'DELETE' }),
 }
 
 export type Stage2Status = 'Не требуется' | 'Можно фасовать' | 'Частично' | 'Нельзя' | 'Нет данных'

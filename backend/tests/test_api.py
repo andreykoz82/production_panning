@@ -36,6 +36,48 @@ def test_lines(client):
     assert bbl["per_hour"] == pytest.approx(2160.38, abs=0.01)
 
 
+def test_line_settings_update_calendar_and_schedule(client):
+    from contextlib import contextmanager
+
+    from app.reference.lines import GROUP_BBL
+
+    with contextmanager(app.dependency_overrides[get_session])() as session:
+        session.add(models.ScheduleTask(
+            number="НОРМА-1", item="ГП", line_group=GROUP_BBL, qty=1000,
+            line_code="BBL-1", line_source="manual", line_locked=True,
+        ))
+        session.commit()
+
+    settings = {"capacity": 8000, "setters": 2, "workers": 4, "min_batch_override": 1200}
+    line = client.put("/api/reference/lines/BBL-1", json=settings).raise_for_status().json()
+    assert (line["per_hour"], line["min_batch"], line["customized"]) == (1000, 1200, True)
+    calendar = client.get("/api/calendars", params={"month": "2026-12"}).raise_for_status().json()
+    grid_line = next(row for row in calendar["lines"] if row["line_code"] == "BBL-1")
+    assert (grid_line["setters"], grid_line["workers"]) == (2, 4)
+    gantt = client.get("/api/schedule").raise_for_status().json()
+    assert next(row for row in gantt["lines"] if row["code"] == "BBL-1")["per_hour"] == 1000
+    task = next(task for task in gantt["tasks"] if task["number"] == "НОРМА-1")
+    assert task["hours"] == 1 + int(task["changeover"])
+
+    assert client.put("/api/reference/lines/Rotoplex-1", json=settings).status_code == 422
+    reset = client.delete("/api/reference/lines/BBL-1").raise_for_status().json()
+    assert reset["capacity"] == 17283 and not reset["customized"]
+
+
+def test_line_settings_update_stage2_minimum_batch(client, data_dir):
+    from app.reference.lines import GROUP_BBL, lines_in_group
+
+    snapshot = client.post("/api/imports/from-folder").raise_for_status().json()
+    for spec in lines_in_group(GROUP_BBL):
+        body = {"capacity": spec.capacity, "setters": spec.setters, "workers": spec.workers, "min_batch_override": 100_000}
+        client.put(f"/api/reference/lines/{spec.code}", json=body).raise_for_status()
+    run = client.post(
+        "/api/planning/stage2", json={"snapshot_id": snapshot["id"], "horizon_months": 2, "calc_date": "2026-12-07"}
+    ).raise_for_status().json()
+    batches = [row["min_batch"] for row in run["lines"] if row["line_group"] == GROUP_BBL]
+    assert batches and min(batches) == 100_000
+
+
 def test_import_from_folder_and_read_back(client, data_dir):
     snap = client.post("/api/imports/from-folder").json()
     assert snap["summary"]["items_in_scope"] > 100

@@ -113,6 +113,8 @@ def schedule(
     calendars: dict[str, LineCalendar],
     start: datetime,
     horizon_days: int = DEFAULT_HORIZON_DAYS,
+    *,
+    line_specs: dict[str, LineSpec] = LINE_BY_CODE,
 ) -> list[Task]:
     """Расставляет задачи; меняет их на месте и возвращает тот же список."""
     origin = datetime.combine(start.date(), datetime.min.time())
@@ -136,9 +138,9 @@ def schedule(
         return (2, t.priority, 0, t.key)
 
     for t in sorted(tasks, key=order):
-        lines = lines_in_group(t.group)
+        lines = lines_in_group(t.group, line_specs.values())
         if t.line_locked:
-            pinned = LINE_BY_CODE.get(t.line_code)
+            pinned = line_specs.get(t.line_code)
             if pinned is not None and pinned.stage == 2:
                 lines = [pinned]
                 if pinned.group != t.group:

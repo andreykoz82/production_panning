@@ -26,6 +26,7 @@ from app.reference.lines import (
 )
 from app.scheduling.calendars import LineCalendar, validate
 from app.scheduling.scheduler import DEFAULT_HORIZON_DAYS, Task, schedule
+from app.services.line_settings import load_line_specs
 from app.services.planning import load_planning_data
 
 STAGE2_LINES = [line.code for line in LINES if line.stage == 2]
@@ -103,7 +104,7 @@ def month_grid(session: Session, month: date) -> dict:
         days.append(d)
         d += timedelta(days=1)
     lines = []
-    for line in LINES:
+    for line in load_line_specs(session).values():
         cal = cals[line.code]
         mode, shifts = cal.template_for(first)
         lines.append(
@@ -157,7 +158,7 @@ def capacity(session: Session, first_month: date, months: int = 3, today: date |
         m = (m + timedelta(days=32)).replace(day=1)
 
     groups: dict[str, dict] = {}
-    for line in LINES:
+    for line in load_line_specs(session).values():
         g = groups.setdefault(
             line.group,
             {
@@ -200,7 +201,7 @@ def production_progress(session: Session, as_of: date) -> dict:
     cals = load_calendars(session)
     groups: dict[str, dict] = {}
     shift_output: dict[str, float] = {}
-    for line in LINES:
+    for line in load_line_specs(session).values():
         g = groups.setdefault(
             line.group,
             {
@@ -486,7 +487,7 @@ def replan(session: Session, now: datetime | None = None, horizon_days: int = DE
                 in_progress=db.number in started_rank,
             )
         )
-    schedule(tasks, load_calendars(session), start, horizon_days)
+    schedule(tasks, load_calendars(session), start, horizon_days, line_specs=load_line_specs(session))
     for t in tasks:
         if t.group not in STAGE2_GROUPS:
             t.warnings.append("Позиции нет в actual_items или у неё нет линии 2 ступени")
@@ -699,7 +700,7 @@ def timeline(session: Session, date_from: date, date_to: date) -> dict:
                 "group": ln.group,
                 "per_hour": ln.per_hour,
             }
-            for ln in LINES
+            for ln in load_line_specs(session).values()
             if ln.stage == 2
         ],
         "tasks": db_tasks,

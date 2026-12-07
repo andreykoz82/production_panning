@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.planning.stage2 import PlanningData, Stage2Params, Stage2Result, calculate_stage2
 from app.reference import warehouses as wh
+from app.services.line_settings import load_line_specs
 
 
 def _frame(session: Session, model, snapshot_id: int, columns: list[str], *where) -> pd.DataFrame:
@@ -82,7 +83,9 @@ def _jsonable(df: pd.DataFrame) -> list[dict]:
 
 def run_stage2(session: Session, snapshot_id: int, horizon_months: int, calc_date: date) -> models.PlanRun:
     params = Stage2Params(horizon_months=horizon_months, calc_date=calc_date)
-    result: Stage2Result = calculate_stage2(load_planning_data(session, snapshot_id), params)
+    result: Stage2Result = calculate_stage2(
+        load_planning_data(session, snapshot_id), params, line_specs=load_line_specs(session).values()
+    )
     run = models.PlanRun(
         snapshot_id=snapshot_id,
         stage=2,
