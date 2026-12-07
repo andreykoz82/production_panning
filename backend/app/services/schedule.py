@@ -43,23 +43,38 @@ def load_calendars(session: Session) -> dict[str, LineCalendar]:
             cals[t.line_code].mode, cals[t.line_code].shifts = t.mode, t.shifts
     for t in session.scalars(select(models.LineMonthTemplate)):
         if t.line_code in cals:
-            cals[t.line_code].month_templates[t.month] = (t.mode, t.shifts)
+            cals[t.line_code].month_templates[t.month] = (t.mode, t.shifts, t.shift_hours)
     for d in session.scalars(select(models.LineDay)):
         if d.line_code in cals:
             cals[d.line_code].overrides[d.day] = d.shifts
     return cals
 
 
-def set_template(session: Session, line_code: str, month: date, mode: str, shifts: int) -> None:
-    validate(mode, shifts)
+def set_template(
+    session: Session, line_code: str, month: date, mode: str, shifts: int, shift_hours: int = SHIFT_HOURS
+) -> None:
+    validate(mode, shifts, shift_hours)
     _check_line(line_code)
+    first = month.replace(day=1)
+    if shift_hours == 12:
+        next_month = (first + timedelta(days=32)).replace(day=1)
+        conflicting_day = session.scalar(
+            select(models.LineDay.day)
+            .where(
+                models.LineDay.line_code == line_code, models.LineDay.day >= first,
+                models.LineDay.day < next_month, models.LineDay.shifts > 2,
+            )
+            .order_by(models.LineDay.day)
+            .limit(1)
+        )
+        if conflicting_day:
+            raise ValueError(f"На {conflicting_day:%d.%m.%Y} вручную задано 3 смены. Уменьшите их до двух.")
     insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    template = insert(models.LineMonthTemplate).values(
-        line_code=line_code, month=month.replace(day=1), mode=mode, shifts=shifts
-    )
+    values = {"mode": mode, "shifts": shifts, "shift_hours": shift_hours}
+    template = insert(models.LineMonthTemplate).values(line_code=line_code, month=first, **values)
     session.execute(
         template.on_conflict_do_update(
-            index_elements=["line_code", "month"], set_={"mode": mode, "shifts": shifts}
+            index_elements=["line_code", "month"], set_=values
         )
     )
     session.commit()
@@ -67,6 +82,7 @@ def set_template(session: Session, line_code: str, month: date, mode: str, shift
 
 def set_days(session: Session, changes: list[dict]) -> None:
     """changes: [{line_code, day, shifts | None, reason}]; shifts=None — вернуть день к шаблону."""
+    cals = load_calendars(session)
     for ch in changes:
         _check_line(ch["line_code"])
         if ch.get("shifts") is None:
@@ -76,7 +92,8 @@ def set_days(session: Session, changes: list[dict]) -> None:
                 )
             )
             continue
-        validate("5/2", ch["shifts"])
+        mode, _, shift_hours = cals[ch["line_code"]].template_for(ch["day"])
+        validate(mode, ch["shifts"], shift_hours)
         day = models.LineDay(
             line_code=ch["line_code"], day=ch["day"], shifts=ch["shifts"], reason=ch.get("reason")
         )
@@ -106,7 +123,7 @@ def month_grid(session: Session, month: date) -> dict:
     lines = []
     for line in load_line_specs(session).values():
         cal = cals[line.code]
-        mode, shifts = cal.template_for(first)
+        mode, shifts, shift_hours = cal.template_for(first)
         lines.append(
             {
                 "line_code": line.code,
@@ -115,6 +132,7 @@ def month_grid(session: Session, month: date) -> dict:
                 "group": line.group,
                 "mode": mode,
                 "template_shifts": shifts,
+                "shift_hours": shift_hours,
                 "workers": line.workers,
                 "setters": line.setters,
                 "days": [
@@ -215,13 +233,14 @@ def production_progress(session: Session, as_of: date) -> dict:
                 "additional_shifts": None,
             },
         )
+        cal = cals[line.code]
         for offset in range((next_month - first).days):
             day = first + timedelta(days=offset)
-            output = cals[line.code].hours_on(day) * line.per_hour
+            output = cal.hours_on(day) * line.per_hour
             g["month_plan"] += output
             if day <= as_of:
                 g["plan"] += output
-        shift_output[line.group] = max(shift_output.get(line.group, 0), line.per_hour * SHIFT_HOURS)
+        shift_output[line.group] = max(shift_output.get(line.group, 0), line.per_hour * cal.template_for(as_of)[2])
 
     # Берём один снимок «Выпуск ГП». Итоги месяца в 1С помечены последним днём месяца.
     last = next_month - timedelta(days=1)

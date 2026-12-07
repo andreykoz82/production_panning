@@ -132,10 +132,10 @@ export default function CalendarsPage() {
     }
   }
 
-  // клик — следующая сменность 0→1→2→3→0; Shift+клик — вернуть день к шаблону
+  // Shift+клик возвращает день к шаблону месяца.
   const onCell = (line: CalendarLine, idx: number, reset: boolean) => {
     const d = line.days[idx]
-    const shifts = reset ? null : (d.shifts + 1) % 4
+    const shifts = reset ? null : (d.shifts + 1) % (24 / line.shift_hours + 1)
     act(() => scheduleApi.setDays([{ line_code: line.line_code, day: d.day, shifts }]))
   }
 
@@ -152,7 +152,7 @@ export default function CalendarsPage() {
       <PageHeader
         title="Календари линий"
         icon={<IconCalendarTime size={24} />}
-        description="У каждой линии свой шаблон на выбранный месяц. «5/2» — смены в рабочие дни производственного календаря РФ, «24/7» — каждый день. Клик по клетке меняет сменность (0 → 1 → 2 → 3), Shift+клик возвращает день к шаблону месяца. После изменения график перепланируется."
+        description="У каждой линии свой шаблон на месяц. «5/2» — работа по производственному календарю РФ, «24/7» — каждый день. Смены по 12 ч: 07:00–19:00 и 19:00–07:00. Клик меняет число смен, Shift+клик возвращает день к шаблону."
       />
       <Group align="flex-end">
         <TextInput
@@ -397,7 +397,7 @@ export default function CalendarsPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th miw={150}>Линия</Table.Th>
-                  <Table.Th miw={170}>Шаблон месяца</Table.Th>
+                  <Table.Th miw={235}>Шаблон месяца</Table.Th>
                   {data.days.map((d) => {
                     const dt = calendarDate(d.day)
                     return (
@@ -432,21 +432,41 @@ export default function CalendarsPage() {
                           value={line.mode}
                           disabled={busy}
                           allowDeselect={false}
+                          aria-label={`Режим работы ${line.line_code}`}
                           onChange={(v) =>
-                            v && act(() => scheduleApi.setTemplate(line.line_code, month, v, line.template_shifts))
+                            v && act(() =>
+                              scheduleApi.setTemplate(line.line_code, month, v, line.template_shifts, line.shift_hours))
                           }
+                        />
+                        <Select
+                          size="xs"
+                          w={65}
+                          data={[{ value: '8', label: '8 ч' }, { value: '12', label: '12 ч' }]}
+                          value={String(line.shift_hours)}
+                          disabled={busy}
+                          allowDeselect={false}
+                          aria-label={`Длительность смены ${line.line_code}`}
+                          onChange={(v) => {
+                            if (v !== '8' && v !== '12') return
+                            const hours = v === '12' ? 12 : 8
+                            act(() => scheduleApi.setTemplate(
+                              line.line_code, month, line.mode, Math.min(line.template_shifts, 24 / hours), hours,
+                            ))
+                          }}
                         />
                         <NumberInput
                           size="xs"
                           w={64}
                           min={0}
-                          max={3}
+                          max={24 / line.shift_hours}
                           disabled={busy}
                           value={line.template_shifts}
                           suffix=" см."
+                          aria-label={`Смен в день ${line.line_code}`}
                           onChange={(v) => {
-                            if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3 && v !== line.template_shifts)
-                              act(() => scheduleApi.setTemplate(line.line_code, month, line.mode, v))
+                            if (typeof v === 'number' && Number.isInteger(v) && v >= 0 &&
+                                v <= 24 / line.shift_hours && v !== line.template_shifts)
+                              act(() => scheduleApi.setTemplate(line.line_code, month, line.mode, v, line.shift_hours))
                           }}
                         />
                       </Group>
@@ -500,7 +520,8 @@ export default function CalendarsPage() {
         </Section>
       )}
       <Text size="xs" c="dimmed">
-        Оранжевая рамка — день изменён вручную. Серый столбец — выходной или праздник по производственному календарю.
+        Часы и персонал в календаре относятся к дате начала смены. Оранжевая рамка — ручная правка дня.
+        Серый столбец — выходной или праздник по производственному календарю.
       </Text>
     </Stack>
   )

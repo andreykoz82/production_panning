@@ -1,7 +1,7 @@
 """API календарей линий и диаграммы Ганта 2 ступени."""
 
 from datetime import date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -26,6 +26,7 @@ class TemplateIn(BaseModel):
     month: str = Field(description="Месяц в формате ГГГГ-ММ")
     mode: str = Field(description="«5/2» или «24/7»")
     shifts: int = Field(ge=0, le=3)
+    shift_hours: Literal[8, 12] = 8
 
 
 class DayChange(BaseModel):
@@ -113,7 +114,7 @@ def get_progress(session: SessionDep, as_of: date):
 
 @router.put("/api/calendars/template")
 def put_template(body: TemplateIn, session: SessionDep):
-    _guard(svc.set_template, session, body.line_code, _month(body.month), body.mode, body.shifts)
+    _guard(svc.set_template, session, body.line_code, _month(body.month), body.mode, body.shifts, body.shift_hours)
     return svc.replan(session)
 
 

@@ -216,6 +216,7 @@ class LineMonthTemplate(Base):
     month: Mapped[date] = mapped_column(Date, primary_key=True)  # первое число месяца
     mode: Mapped[str] = mapped_column(String(10))
     shifts: Mapped[int] = mapped_column(Integer)
+    shift_hours: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
 
 
 class LineDay(Base):

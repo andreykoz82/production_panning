@@ -295,6 +295,29 @@ def test_calendar_templates_are_independent_by_month(client):
     assert line("2027-01") == january
 
 
+def test_calendar_12_hour_shifts(client):
+    month = "2027-01"
+    code = "IMA C21.2"
+    template = {"line_code": code, "month": month, "mode": "24/7", "shifts": 2, "shift_hours": 12}
+    client.put("/api/calendars/template", json=template).raise_for_status()
+    grid = client.get("/api/calendars", params={"month": month}).raise_for_status().json()
+    line = next(row for row in grid["lines"] if row["line_code"] == code)
+    assert (line["shift_hours"], line["hours"]) == (12, 31 * 24)
+
+    def downtime(day):
+        response = client.get("/api/schedule", params={"from": day, "to": day}).raise_for_status()
+        return [(row["start"], row["end"]) for row in response.json()["off"] if row["line_code"] == code]
+
+    assert downtime("2027-01-01") == [("2027-01-01T00:00:00", "2027-01-01T07:00:00")]
+    assert not downtime("2027-01-02")
+    manual = {"line_code": code, "day": "2027-01-02", "shifts": 3}
+    assert client.put("/api/calendars/days", json={"changes": [manual]}).status_code == 422
+    manual["shifts"] = 1
+    client.put("/api/calendars/days", json={"changes": [manual]}).raise_for_status()
+    assert downtime("2027-01-02") == [("2027-01-02T19:00:00", "2027-01-03T00:00:00")]
+    assert downtime("2027-01-03") == [("2027-01-03T00:00:00", "2027-01-03T07:00:00")]
+
+
 def test_calendar_production_progress(client):
     from contextlib import contextmanager
     from datetime import date, datetime
