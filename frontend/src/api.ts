@@ -303,8 +303,8 @@ const json = (method: string, body: unknown): RequestInit => ({
 export const scheduleApi = {
   month: (month: string) => request<CalendarMonth>(`/api/calendars?month=${month}`),
   progress: (asOf: string) => request<ProductionProgress>(`/api/calendars/progress?as_of=${asOf}`),
-  setTemplate: (line_code: string, mode: string, shifts: number) =>
-    request('/api/calendars/template', json('PUT', { line_code, mode, shifts })),
+  setTemplate: (line_code: string, month: string, mode: string, shifts: number) =>
+    request('/api/calendars/template', json('PUT', { line_code, month, mode, shifts })),
   setDays: (changes: { line_code: string; day: string; shifts: number | null; reason?: string }[]) =>
     request('/api/calendars/days', json('PUT', { changes })),
   resetMonth: (month: string, line_code?: string) =>

@@ -6,6 +6,8 @@ import math
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app import models
@@ -38,16 +40,27 @@ def load_calendars(session: Session) -> dict[str, LineCalendar]:
     for t in session.scalars(select(models.LineTemplate)):
         if t.line_code in cals:
             cals[t.line_code].mode, cals[t.line_code].shifts = t.mode, t.shifts
+    for t in session.scalars(select(models.LineMonthTemplate)):
+        if t.line_code in cals:
+            cals[t.line_code].month_templates[t.month] = (t.mode, t.shifts)
     for d in session.scalars(select(models.LineDay)):
         if d.line_code in cals:
             cals[d.line_code].overrides[d.day] = d.shifts
     return cals
 
 
-def set_template(session: Session, line_code: str, mode: str, shifts: int) -> None:
+def set_template(session: Session, line_code: str, month: date, mode: str, shifts: int) -> None:
     validate(mode, shifts)
     _check_line(line_code)
-    session.merge(models.LineTemplate(line_code=line_code, mode=mode, shifts=shifts))
+    insert = pg_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    template = insert(models.LineMonthTemplate).values(
+        line_code=line_code, month=month.replace(day=1), mode=mode, shifts=shifts
+    )
+    session.execute(
+        template.on_conflict_do_update(
+            index_elements=["line_code", "month"], set_={"mode": mode, "shifts": shifts}
+        )
+    )
     session.commit()
 
 
@@ -92,14 +105,15 @@ def month_grid(session: Session, month: date) -> dict:
     lines = []
     for line in LINES:
         cal = cals[line.code]
+        mode, shifts = cal.template_for(first)
         lines.append(
             {
                 "line_code": line.code,
                 "title": LINE_TITLES.get(line.code, line.code),
                 "stage": line.stage,
                 "group": line.group,
-                "mode": cal.mode,
-                "template_shifts": cal.shifts,
+                "mode": mode,
+                "template_shifts": shifts,
                 "workers": line.workers,
                 "setters": line.setters,
                 "days": [

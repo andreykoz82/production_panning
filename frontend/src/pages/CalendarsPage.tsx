@@ -152,7 +152,7 @@ export default function CalendarsPage() {
       <PageHeader
         title="Календари линий"
         icon={<IconCalendarTime size={24} />}
-        description="Шаблон линии — «5/2» (смены в рабочие дни производственного календаря РФ) или «24/7». Любой день можно поменять вручную: клик по клетке — следующая сменность (0 → 1 → 2 → 3), Shift+клик — вернуть к шаблону. После изменения график перепланируется."
+        description="У каждой линии свой шаблон на выбранный месяц. «5/2» — смены в рабочие дни производственного календаря РФ, «24/7» — каждый день. Клик по клетке меняет сменность (0 → 1 → 2 → 3), Shift+клик возвращает день к шаблону месяца. После изменения график перепланируется."
       />
       <Group align="flex-end">
         <TextInput
@@ -397,7 +397,7 @@ export default function CalendarsPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th miw={150}>Линия</Table.Th>
-                  <Table.Th miw={170}>Шаблон</Table.Th>
+                  <Table.Th miw={170}>Шаблон месяца</Table.Th>
                   {data.days.map((d) => {
                     const dt = calendarDate(d.day)
                     return (
@@ -430,9 +430,10 @@ export default function CalendarsPage() {
                           w={80}
                           data={['5/2', '24/7']}
                           value={line.mode}
+                          disabled={busy}
                           allowDeselect={false}
                           onChange={(v) =>
-                            v && act(() => scheduleApi.setTemplate(line.line_code, v, line.template_shifts))
+                            v && act(() => scheduleApi.setTemplate(line.line_code, month, v, line.template_shifts))
                           }
                         />
                         <NumberInput
@@ -440,12 +441,12 @@ export default function CalendarsPage() {
                           w={64}
                           min={0}
                           max={3}
+                          disabled={busy}
                           value={line.template_shifts}
                           suffix=" см."
                           onChange={(v) => {
-                            const n = Number(v)
-                            if (n >= 0 && n <= 3 && n !== line.template_shifts)
-                              act(() => scheduleApi.setTemplate(line.line_code, line.mode, n))
+                            if (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 3 && v !== line.template_shifts)
+                              act(() => scheduleApi.setTemplate(line.line_code, month, line.mode, v))
                           }}
                         />
                       </Group>

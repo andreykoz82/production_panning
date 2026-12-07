@@ -188,11 +188,21 @@ class PlanRun(Base):
 
 
 class LineTemplate(Base):
-    """Режим работы линии: «5/2» или «24/7» и смен в день."""
+    """Исходный шаблон линии для месяцев без собственной настройки."""
 
     __tablename__ = "line_template"
 
     line_code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(10))
+    shifts: Mapped[int] = mapped_column(Integer)
+
+
+class LineMonthTemplate(Base):
+    """Индивидуальный шаблон линии на месяц."""
+
+    __tablename__ = "line_month_template"
+    line_code: Mapped[str] = mapped_column(String(30), primary_key=True)
+    month: Mapped[date] = mapped_column(Date, primary_key=True)  # первое число месяца
     mode: Mapped[str] = mapped_column(String(10))
     shifts: Mapped[int] = mapped_column(Integer)
 

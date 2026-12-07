@@ -145,7 +145,8 @@ def test_calendars_and_gantt(client, data_dir):
     # календарь: шаблон 24/7 и правка дня
     assert (
         client.put(
-            "/api/calendars/template", json={"line_code": "BBL-1", "mode": "24/7", "shifts": 3}
+            "/api/calendars/template",
+            json={"line_code": "BBL-1", "month": "2026-11", "mode": "24/7", "shifts": 3},
         ).status_code
         == 200
     )
@@ -206,6 +207,50 @@ def test_capacity_summary(client):
     assert bbl["months"][0]["hours"] == days * 8 * 3 and bbl["months"][0]["output"] == days * 3 * 17283
     assert bbl["total"] == sum(m["output"] for m in bbl["months"])
     assert any(g["unit"] == "кг" for g in data["groups"])
+
+
+def test_calendar_templates_are_independent_by_month(client):
+    from contextlib import contextmanager
+    from datetime import date
+
+    from app.reference.lines import GROUP_BBL, LINE_BY_CODE
+    from app.services.schedule import capacity
+
+    with contextmanager(app.dependency_overrides[get_session])() as session:
+        session.add(models.LineTemplate(line_code="BBL-1", mode="5/2", shifts=2))
+        session.commit()
+
+    def line(month):
+        response = client.get("/api/calendars", params={"month": month}).raise_for_status()
+        return next(row for row in response.json()["lines"] if row["line_code"] == "BBL-1")
+
+    edit = {"line_code": "BBL-1", "mode": "24/7", "shifts": 3}
+    assert client.put("/api/calendars/template", json=edit).status_code == 422
+    before = line("2026-12")
+    client.put("/api/calendars/template", json={**edit, "month": "2027-01"}).raise_for_status()
+    january = line("2027-01")
+    assert (january["mode"], january["template_shifts"], january["hours"]) == ("24/7", 3, 31 * 24)
+    assert line("2026-12") == before
+    assert line("2027-02")["template_shifts"] == 2
+
+    edit["shifts"] = 1
+    client.put("/api/calendars/template", json={**edit, "month": "2026-12"}).raise_for_status()
+    assert line("2027-01") == january
+    assert line("2026-12")["hours"] == 31 * 8
+    with contextmanager(app.dependency_overrides[get_session])() as session:
+        groups = capacity(session, date(2026, 12, 1), months=2, today=date(2026, 12, 1))["groups"]
+        bbl = next(group for group in groups if group["group"] == GROUP_BBL)
+    for cell, month in zip(bbl["months"], ("2026-12", "2027-01"), strict=True):
+        rows = client.get("/api/calendars", params={"month": month}).raise_for_status().json()["lines"]
+        hours = sum(row["hours"] for row in rows if row["group"] == GROUP_BBL)
+        assert cell["hours"] == hours
+        assert cell["output"] == round(hours * LINE_BY_CODE["BBL-1"].per_hour)
+
+    day = {"line_code": "BBL-1", "day": "2027-01-01", "shifts": 0}
+    client.put("/api/calendars/days", json={"changes": [day]}).raise_for_status()
+    assert line("2027-01")["days"][0]["shifts"] == 0
+    client.delete("/api/calendars/month", params={"month": "2027-01"}).raise_for_status()
+    assert line("2027-01") == january
 
 
 def test_calendar_production_progress(client):

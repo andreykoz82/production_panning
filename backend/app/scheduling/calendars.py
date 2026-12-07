@@ -1,6 +1,6 @@
 """Календари линий: сколько смен работает линия в конкретный день.
 
-У каждой линии есть шаблон — «5/2» (смены только в рабочие дни производственного календаря РФ)
+У каждой линии на месяц есть шаблон — «5/2» (смены только в рабочие дни производственного календаря РФ)
 или «24/7» (каждый день) и число смен в день. Поверх шаблона можно задать любой день вручную:
 0–3 смены, в том числе в выходной или праздник.
 
@@ -30,11 +30,14 @@ class LineCalendar:
     mode: str = DEFAULT_TEMPLATE[0]
     shifts: int = DEFAULT_TEMPLATE[1]
     overrides: dict[date, int] = field(default_factory=dict)
+    month_templates: dict[date, tuple[str, int]] = field(default_factory=dict)
+
+    def template_for(self, day: date) -> tuple[str, int]:
+        return self.month_templates.get(day.replace(day=1), (self.mode, self.shifts))
 
     def template_shifts(self, day: date) -> int:
-        if self.mode == MODE_24_7:
-            return self.shifts
-        return self.shifts if is_workday(day) else 0
+        mode, shifts = self.template_for(day)
+        return shifts if mode == MODE_24_7 or is_workday(day) else 0
 
     def shifts_on(self, day: date) -> int:
         n = self.overrides.get(day, self.template_shifts(day))

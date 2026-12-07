@@ -23,6 +23,7 @@ def _month(value: str) -> date:
 
 class TemplateIn(BaseModel):
     line_code: str
+    month: str = Field(description="Месяц в формате ГГГГ-ММ")
     mode: str = Field(description="«5/2» или «24/7»")
     shifts: int = Field(ge=0, le=3)
 
@@ -112,7 +113,7 @@ def get_progress(session: SessionDep, as_of: date):
 
 @router.put("/api/calendars/template")
 def put_template(body: TemplateIn, session: SessionDep):
-    _guard(svc.set_template, session, body.line_code, body.mode, body.shifts)
+    _guard(svc.set_template, session, body.line_code, _month(body.month), body.mode, body.shifts)
     return svc.replan(session)
 
 
