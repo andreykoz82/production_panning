@@ -36,7 +36,7 @@ function Records({ rows }: { rows: Record<string, unknown>[] }) {
   if (!rows.length) return <Text c="dimmed" py="md">Данных в этой загрузке нет.</Text>
   const keys = [...new Set(rows.flatMap(Object.keys))].filter(k => k !== 'id' && k !== 'item')
   return <Table.ScrollContainer minWidth={900}>
-    <Table striped highlightOnHover withColumnBorders>
+    <Table striped highlightOnHover withColumnBorders stickyHeader={false} stickyHeaderOffset={0}>
       <Table.Thead><Table.Tr>{keys.map(k => <Table.Th key={k}>{labels[k] ?? k}</Table.Th>)}</Table.Tr></Table.Thead>
       <Table.Tbody>{rows.map((row, i) => <Table.Tr key={String(row.id ?? i)}>
         {keys.map(k => <Table.Td key={k} style={{ minWidth: 120 }}>{value(row[k])}</Table.Td>)}
@@ -67,7 +67,7 @@ function ItemCard({ id }: { id: number }) {
         {groups.map(([key, title]) => <Tabs.Tab key={key} value={key}>{title} ({detail[key].length})</Tabs.Tab>)}
       </Tabs.List>
       <Tabs.Panel value="main" pt="md">
-        <Table striped><Table.Tbody>
+        <Table striped stickyHeader={false} stickyHeaderOffset={0}><Table.Tbody>
           {Object.entries(detail.item).filter(([k]) => k !== 'id').map(([key, v]) => <Table.Tr key={key}>
             <Table.Th w="35%">{labels[key] ?? key}</Table.Th><Table.Td>{value(v)}</Table.Td>
           </Table.Tr>)}
