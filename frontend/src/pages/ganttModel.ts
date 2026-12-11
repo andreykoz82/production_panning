@@ -89,11 +89,12 @@ export function buildGroups(data: Schedule, expanded: Set<string>): TimelineGrou
     })
     tasks.forEach((t, k) => {
       const warn = t.warnings.length ? ' warn' : ''
+      const label = `${esc(shortNumber(t.number).order)}: ${esc(t.item)}, ${num.format(t.qty)} шт`
       groups.push({
         id: `task:${t.id}`,
         order: k,
         treeLevel: 1,
-        content: `<span class="task-title${warn}">${marks(t)}${shortNumber(t.number).order}: ${esc(t.item)}, ${num.format(t.qty)} шт</span>`,
+        content: `<span class="task-title${warn}" title="${label}">${marks(t)}${label}</span>`,
         className: `task-row${warn}`,
       } as TimelineGroup) // treeLevel есть в vis-timeline, но не в его типах
     })

@@ -16,6 +16,7 @@ import { lazy, Suspense, useState, type ReactNode } from 'react'
 
 import CalendarsPage from './pages/CalendarsPage'
 import ImportPage from './pages/ImportPage'
+import ItemsPage from './pages/ItemsPage'
 import LinesPage from './pages/LinesPage'
 import PrintOrderPage from './pages/PrintOrderPage'
 import Stage2Page from './pages/Stage2Page'
@@ -28,6 +29,10 @@ const ShelfLifePage = lazy(() => import('./pages/ShelfLifePage'))
 type Page = { key: string; label: string; icon: ReactNode; element?: ReactNode; soon?: boolean }
 
 const SECTIONS: { title: string; pages: Page[] }[] = [
+  {
+    title: 'Справочники',
+    pages: [{ key: 'items', label: 'Номенклатура', icon: <IconClipboardList size={18} />, element: <ItemsPage /> }],
+  },
   {
     title: 'Данные',
     pages: [{ key: 'import', label: 'Импорт из 1С', icon: <IconCloudDownload size={18} />, element: <ImportPage /> }],
@@ -69,7 +74,7 @@ export default function App() {
     <AppShell
       header={{ height: 60 }}
       navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !opened } }}
-      padding="lg"
+      padding={page === 'gantt' ? 'sm' : 'lg'}
       styles={{ main: { background: 'var(--mantine-color-gray-0)' } }}
     >
       <AppShell.Header>
@@ -124,7 +129,7 @@ export default function App() {
       </AppShell.Navbar>
 
       <AppShell.Main>
-        <Box maw={1800} mx="auto">
+        <Box maw={page === 'gantt' ? undefined : 1800} mx="auto">
           <Suspense fallback={<Loader m="xl" />}>{current.element}</Suspense>
         </Box>
       </AppShell.Main>

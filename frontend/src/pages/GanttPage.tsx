@@ -7,30 +7,29 @@ import {
   Box,
   Button,
   Group,
+  Popover,
   SegmentedControl,
   Select,
-  SimpleGrid,
   Stack,
   Switch,
   Table,
   Tabs,
   Text,
+  Title,
 } from '@mantine/core'
 import {
-  IconAlertTriangle,
   IconCloudDownload,
+  IconHelpCircle,
   IconLayoutKanban,
   IconListDetails,
-  IconPlayerPlay,
   IconRefresh,
   IconTimeline,
-  IconTruckDelivery,
 } from '@tabler/icons-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Timeline, type TimelineOptions } from 'vis-timeline/standalone'
 
 import { scheduleApi, type Schedule, type ScheduleTask } from '../api'
-import { PageHeader, Section, StatCard } from '../ui'
+import { Section } from '../ui'
 import { buildGroups, buildItems, esc, timeAxisFormat } from './ganttModel'
 import QueueBoard from './QueueBoard'
 
@@ -120,12 +119,10 @@ export default function GanttPage() {
       snap: (date) => new Date(Math.round(date.valueOf() / 900_000) * 900_000), // шаг 15 минут
       zoomMin: 6 * 3600_000,
       zoomMax: 180 * DAY,
-      start: new Date(now.getTime() - DAY),
-      end: new Date(now.getTime() + 9 * DAY),
       margin: { item: { horizontal: 0, vertical: 4 }, axis: 2 },
       tooltip: { followMouse: true },
       groupOrder: 'order',
-      maxHeight: Math.max(420, window.innerHeight - 330),
+      height: '100%',
       verticalScroll: true,
       showCurrentTime: true,
       format: timeAxisFormat(() => longDays.current) as unknown as TimelineOptions['format'],
@@ -133,6 +130,7 @@ export default function GanttPage() {
       xss: { disabled: true },
     }
     const tl = new Timeline(container.current, [], [], options)
+    tl.setWindow(new Date(now.getTime() - DAY), new Date(now.getTime() + 9 * DAY), { animation: false })
     // полные названия дней недели — пока на экране не больше 10 дней
     const fitLabels = () => {
       const w = tl.getWindow()
@@ -143,6 +141,8 @@ export default function GanttPage() {
       }
     }
     tl.on('rangechanged', fitLabels)
+    const resizeObserver = new ResizeObserver(fitLabels)
+    resizeObserver.observe(container.current)
     fitLabels()
     // клик по строке линии раскрывает/сворачивает её этапы — запоминаем, чтобы пережить перезагрузку данных
     tl.on('click', (props: { what?: string; group?: string | number }) => {
@@ -152,6 +152,11 @@ export default function GanttPage() {
       else expanded.current.add(g)
     })
     timeline.current = tl
+    return () => {
+      resizeObserver.disconnect()
+      tl.destroy()
+      timeline.current = null
+    }
   }, [])
 
   // обновляем данные и обработчик перетаскивания
@@ -218,59 +223,40 @@ export default function GanttPage() {
 
   // vis-timeline не видит своих размеров, пока вкладка скрыта
   useEffect(() => {
-    if (tab === 'chart') setTimeout(() => timeline.current?.redraw(), 0)
+    if (tab !== 'chart') return
+    const frame = requestAnimationFrame(() => timeline.current?.redraw())
+    return () => cancelAnimationFrame(frame)
   }, [tab])
 
   return (
-    <Stack gap="md">
-      <PageHeader
-        title="График производства · 2 ступень"
-        icon={<IconTimeline size={24} />}
-        description="Как «График этапов производства» в 1С. Начатые этапы стоят первыми на своей линии и не двигаются; на графике — остаток «запланировано − выпущено». Порядок меняется перетаскиванием этапа на диаграмме или карточки во вкладке «Очередь»."
-        actions={
-          <>
-            <Button
-              leftSection={<IconCloudDownload size={16} />}
-              loading={busy}
-              onClick={() =>
-                act(scheduleApi.sync, (r) => {
-                  const s = r as { added: number; updated: number; removed: number; total: number }
-                  return `Заказов: ${s.total} (новых ${s.added}, изменено ${s.updated}, закрыто ${s.removed})`
-                })
-              }
-            >
-              Загрузить заказы из 1С
-            </Button>
-            <Button
-              variant="default"
-              leftSection={<IconRefresh size={16} />}
-              loading={busy}
-              onClick={() => act(scheduleApi.replan, () => 'Перепланировано')}
-            >
-              Перепланировать
-            </Button>
-          </>
-        }
-      />
-
-      {data && data.tasks.length > 0 && (
-        <SimpleGrid cols={{ base: 2, md: 4 }}>
-          <StatCard icon={<IconTruckDelivery size={20} />} label="Этапов в графике" value={tasks.length} />
-          <StatCard icon={<IconPlayerPlay size={20} />} color="green" label="Начато в 1С" value={startedCount} />
-          <StatCard
-            icon={<IconAlertTriangle size={20} />}
-            color={warned ? 'orange' : 'brand'}
-            label="С предупреждениями"
-            value={warned}
-          />
-          <StatCard
-            icon={<IconTimeline size={20} />}
-            color="blue"
-            label="Последний этап закончится"
-            value={fmtDate(tasks.reduce<string | null>((m, t) => (t.end && (!m || t.end > m) ? t.end : m), null))}
-          />
-        </SimpleGrid>
-      )}
+    <Stack gap="xs" className={tab === 'chart' ? 'gantt-page' : undefined}>
+      <Group className="gantt-heading" justify="space-between" gap="xs">
+        <Title order={2} size="h3">График производства · 2 ступень</Title>
+        <Group gap="xs">
+          <Button
+            size="xs"
+            leftSection={<IconCloudDownload size={16} />}
+            loading={busy}
+            onClick={() =>
+              act(scheduleApi.sync, (r) => {
+                const s = r as { added: number; updated: number; removed: number; total: number }
+                return `Заказов: ${s.total} (новых ${s.added}, изменено ${s.updated}, закрыто ${s.removed})`
+              })
+            }
+          >
+            Загрузить заказы из 1С
+          </Button>
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconRefresh size={16} />}
+            loading={busy}
+            onClick={() => act(scheduleApi.replan, () => 'Перепланировано')}
+          >
+            Перепланировать
+          </Button>
+        </Group>
+      </Group>
 
       {error && (
         <Alert color="red" withCloseButton onClose={() => setError(null)}>
@@ -286,22 +272,35 @@ export default function GanttPage() {
         <Text c="dimmed">Заказов пока нет — загрузите их из последнего снимка 1С.</Text>
       )}
 
-      <Tabs value={tab} onChange={setTab} keepMounted>
-        <Tabs.List mb="md">
-          <Tabs.Tab value="chart" leftSection={<IconTimeline size={16} />}>
-            Диаграмма Ганта
-          </Tabs.Tab>
-          <Tabs.Tab value="queue" leftSection={<IconLayoutKanban size={16} />}>
-            Очередь по линиям
-          </Tabs.Tab>
-          <Tabs.Tab value="orders" leftSection={<IconListDetails size={16} />}>
-            Заказы ({tasks.length})
-          </Tabs.Tab>
-        </Tabs.List>
+      <Tabs value={tab} onChange={setTab} keepMounted className="gantt-tabs">
+        <Group className="gantt-navigation" justify="space-between" gap="xs">
+          <Tabs.List>
+            <Tabs.Tab value="chart" leftSection={<IconTimeline size={16} />}>
+              Диаграмма Ганта
+            </Tabs.Tab>
+            <Tabs.Tab value="queue" leftSection={<IconLayoutKanban size={16} />}>
+              Очередь по линиям
+            </Tabs.Tab>
+            <Tabs.Tab value="orders" leftSection={<IconListDetails size={16} />}>
+              Заказы ({tasks.length})
+            </Tabs.Tab>
+          </Tabs.List>
+          {tasks.length > 0 && (
+            <Group gap="xs" className="gantt-summary" aria-label="Сводка графика">
+              <Text size="xs">Этапов <strong>{tasks.length}</strong></Text>
+              <Text size="xs">Начато в 1С <strong>{startedCount}</strong></Text>
+              <Text size="xs" c={warned ? 'orange.9' : undefined}>С предупреждениями <strong>{warned}</strong></Text>
+              <Text size="xs">
+                Последнее окончание{' '}
+                <strong>{fmtDate(tasks.reduce<string | null>((m, t) => (t.end && (!m || t.end > m) ? t.end : m), null))}</strong>
+              </Text>
+            </Group>
+          )}
+        </Group>
 
-        <Tabs.Panel value="chart">
-          <Group mb="sm" justify="space-between">
-            <Button.Group>
+        <Tabs.Panel value="chart" className="gantt-chart-panel">
+          <Group justify="space-between" gap="xs">
+            <Button.Group className="gantt-zoom">
               <Button variant="default" size="xs" onClick={() => zoom(3)}>
                 3 дня
               </Button>
@@ -315,18 +314,30 @@ export default function GanttPage() {
                 2 месяца
               </Button>
             </Button.Group>
-            <Group gap="lg">
-              <Text size="xs" c="dimmed">
-                ▶ начат в 1С · 📍 линия или очередь изменены вручную · фиолетовым — СТМ · бордовым — переналадка
-              </Text>
+            <Group gap="sm">
               <Switch
                 label="Этапы под линиями"
                 checked={showTasks}
                 onChange={(e) => toggleAll(e.currentTarget.checked)}
               />
+              <Popover position="bottom-end" width={300} shadow="md" withArrow>
+                <Popover.Target>
+                  <Button variant="subtle" size="xs" leftSection={<IconHelpCircle size={16} />}>
+                    Обозначения
+                  </Button>
+                </Popover.Target>
+                <Popover.Dropdown>
+                  <Stack gap="xs">
+                    <Text size="sm">▶ Начат в 1С. Этап закреплён в начале очереди линии.</Text>
+                    <Text size="sm">📍 Линия или очередь изменены вручную.</Text>
+                    <Text size="sm">Фиолетовый — СТМ. Бордовый — переналадка. Оранжевый — предупреждение.</Text>
+                    <Text size="sm">На графике показан остаток «запланировано − выпущено». Перетаскивайте этапы на графике или в очереди, чтобы изменить порядок.</Text>
+                  </Stack>
+                </Popover.Dropdown>
+              </Popover>
             </Group>
           </Group>
-          <Box className="gantt gantt-1c" ref={container} />
+          <Box className="gantt-1c" ref={container} />
         </Tabs.Panel>
 
         <Tabs.Panel value="queue">

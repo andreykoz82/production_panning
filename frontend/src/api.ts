@@ -52,6 +52,30 @@ export interface Item {
   stm?: boolean
 }
 
+export interface CatalogueItem extends Item {
+  id: number
+  mass_g: number
+  gtin: string | null
+  purpose: string | null
+  printed_material: string | null
+}
+
+export interface Catalogue {
+  snapshot: { id: number; created_at: string; files: Record<string, string> } | null
+  items: CatalogueItem[]
+}
+
+export interface CatalogueDetail {
+  item: CatalogueItem
+  specification: Record<string, unknown>[]
+  stock: Record<string, unknown>[]
+  lots: Record<string, unknown>[]
+  sales: Record<string, unknown>[]
+  orders: Record<string, unknown>[]
+  releases: Record<string, unknown>[]
+  issues: Record<string, unknown>[]
+}
+
 export interface Line {
   code: string
   stage: number
@@ -79,6 +103,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  catalogue: () => request<Catalogue>('/api/reference/items'),
+  catalogueItem: (id: number) => request<CatalogueDetail>(`/api/reference/items/${id}`),
   snapshots: () => request<Snapshot[]>('/api/imports'),
   importFromFolder: () => request<Snapshot>('/api/imports/from-folder', { method: 'POST' }),
   importUpload: (files: File[]) => {
