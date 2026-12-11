@@ -29,6 +29,98 @@ def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
 
 
+def test_catalogue_latest_snapshot_and_complete_card(client):
+    from datetime import date
+
+    assert client.get("/api/reference/items").json() == {"snapshot": None, "items": []}
+    assert client.get("/api/reference/items/999").status_code == 404
+    with next(app.dependency_overrides[get_session]()) as session:
+        old = models.ImportSnapshot(source="folder")
+        latest = models.ImportSnapshot(source="upload", files={"items": "actual_items.xlsx"})
+        session.add_all([old, latest])
+        session.flush()
+
+        def item(snapshot_id, **extra):
+            return models.Item(
+                snapshot_id=snapshot_id,
+                name="Product",
+                abc="A",
+                mass_g=50,
+                line_group="BBL",
+                in_scope=True,
+                spec="Spec",
+                **extra,
+            )
+
+        session.add(item(old.id))
+        current = item(
+            latest.id,
+            gtin="04600000000001",
+            purpose="Purpose",
+            printed_material="Box",
+            min_series=1000,
+            max_series=10000,
+            stm=True,
+        )
+        excluded = models.Item(
+            snapshot_id=latest.id, name="Excluded", abc="C", mass_g=10, in_scope=False
+        )
+        session.add_all([current, excluded])
+        session.add_all(
+            [
+                models.SpecLine(
+                    snapshot_id=sid, spec="Spec", version=1, component="Material",
+                    qty_per_1000=qty, is_effective=True,
+                )
+                for sid, qty in [(old.id, 99), (latest.id, 1050)]
+            ]
+        )
+        session.add_all(
+            [
+                models.SalesPlanRow(
+                    snapshot_id=sid, item="Product", name="Product",
+                    month=date(2027, 1, 1), qty=qty, amount=0, source="Plan",
+                )
+                for sid, qty in [(old.id, 99), (latest.id, 5000)]
+            ]
+        )
+        session.add(
+            models.ImportIssue(
+                snapshot_id=latest.id, item="Product", severity="warning",
+                area="specs", message="Check specification",
+            )
+        )
+        session.commit()
+        item_id, excluded_id, snapshot_id = current.id, excluded.id, latest.id
+
+    catalogue = client.get("/api/reference/items").raise_for_status().json()
+    assert catalogue["snapshot"]["id"] == snapshot_id
+    assert [row["name"] for row in catalogue["items"]] == ["Excluded", "Product"]
+    row = catalogue["items"][1]
+    assert (row["gtin"], row["mass_g"], row["printed_material"]) == ("04600000000001", 50, "Box")
+    assert (row["min_series"], row["max_series"], row["stm"]) == (1000, 10000, True)
+    detail = client.get(f"/api/reference/items/{item_id}").raise_for_status().json()
+    assert detail["item"] == row
+    assert [r["qty_per_1000"] for r in detail["specification"]] == [1050]
+    assert [r["qty"] for r in detail["sales"]] == [5000]
+    assert len(detail["issues"]) == 1
+    assert detail["stock"] == detail["lots"] == detail["orders"] == detail["releases"] == []
+    empty = client.get(f"/api/reference/items/{excluded_id}").raise_for_status().json()
+    assert not empty["specification"] and not empty["item"]["in_scope"]
+
+
+def test_catalogue_imported_data(client, data_dir):
+    snapshot = client.post("/api/imports/from-folder").raise_for_status().json()
+    catalogue = client.get("/api/reference/items").raise_for_status().json()
+    assert catalogue["snapshot"]["id"] == snapshot["id"]
+    assert len(catalogue["items"]) == snapshot["summary"]["items_total"]
+    item = next(row for row in catalogue["items"] if row["spec"])
+    detail = client.get(f"/api/reference/items/{item['id']}").raise_for_status().json()
+    assert detail["item"] == item
+    assert detail["specification"]
+    assert all(row["spec"] == item["spec"] for row in detail["specification"])
+
+
 def test_lines(client):
     lines = client.get("/api/reference/lines").json()
     assert len(lines) == 17

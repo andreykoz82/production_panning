@@ -2,11 +2,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from app import models
 from app.db import get_session
 from app.models import LineSettings
 from app.reference import lines as ref
@@ -15,6 +16,62 @@ from app.services.schedule import replan
 
 router = APIRouter(prefix="/api/reference", tags=["Справочники"])
 SessionDep = Annotated[Session, Depends(get_session)]
+
+
+def _record(row):
+    return {c.name: getattr(row, c.name) for c in row.__table__.columns if c.name != "snapshot_id"}
+
+
+@router.get("/items")
+def get_catalogue(session: SessionDep):
+    snapshot = session.scalar(select(models.ImportSnapshot).order_by(models.ImportSnapshot.id.desc()).limit(1))
+    if snapshot is None:
+        return {"snapshot": None, "items": []}
+    rows = session.scalars(
+        select(models.Item).where(models.Item.snapshot_id == snapshot.id).order_by(models.Item.name)
+    ).all()
+    return {
+        "snapshot": {"id": snapshot.id, "created_at": snapshot.created_at, "files": snapshot.files},
+        "items": [_record(row) for row in rows],
+    }
+
+
+@router.get("/items/{item_id}")
+def get_catalogue_item(item_id: int, session: SessionDep):
+    item = session.get(models.Item, item_id)
+    if item is None:
+        raise HTTPException(404, "Позиция не найдена")
+
+    def related(model, condition, *order):
+        query = select(model).where(model.snapshot_id == item.snapshot_id, condition).order_by(*order)
+        return [_record(row) for row in session.scalars(query).all()]
+
+    return {
+        "item": _record(item),
+        "specification": (
+            related(
+                models.SpecLine, models.SpecLine.spec == item.spec,
+                models.SpecLine.version.desc(), models.SpecLine.id,
+            )
+            if item.spec else []
+        ),
+        "stock": related(
+            models.StockRow, models.StockRow.item == item.name,
+            models.StockRow.warehouse, models.StockRow.name,
+        ),
+        "lots": related(models.GpLot, models.GpLot.item == item.name, models.GpLot.expiry),
+        "sales": related(
+            models.SalesPlanRow, models.SalesPlanRow.item == item.name,
+            models.SalesPlanRow.month, models.SalesPlanRow.source,
+        ),
+        "orders": related(
+            models.ProductionOrder, models.ProductionOrder.item == item.name, models.ProductionOrder.number
+        ),
+        "releases": related(
+            models.GpRelease, models.GpRelease.item == item.name, models.GpRelease.production_date
+        ),
+        "issues": related(models.ImportIssue, models.ImportIssue.item == item.name, models.ImportIssue.id),
+    }
 
 
 class LineOut(BaseModel):
